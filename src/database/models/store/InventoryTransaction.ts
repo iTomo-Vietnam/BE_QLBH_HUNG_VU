@@ -24,11 +24,13 @@ export class InventoryTransaction extends BaseEntity {
   @Column({ type: "uuid" })
   storeId: string;
 
+  // Quantity của movement luôn dương; chiều nhập/xuất nằm ở type.
+  // Price update là value-only transaction nên quantity = 0.
   @Column(BaseNumericColumnOptions)
-  quantity: number; // với type là product_price_update thì quantity = 0, với các loại khác thì quantity có thể âm hoặc dương
+  quantity: number;
 
-  // với type là product_price_update thì amount = abs(quantityAfter * deltaCostPrice)
-  // với các loại khác thì amount = abs(quantity * costPriceAtTime)
+  // Amount luôn dương: price update = abs(quantityAfter * deltaCostPrice),
+  // các loại khác = abs(quantity * costPriceAtTime).
   @Column(BaseNumericColumnOptions)
   amount: number;
 

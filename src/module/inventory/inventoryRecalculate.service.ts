@@ -334,12 +334,20 @@ export class InventoryRecalculateService extends TransactionService {
         } as any,
         order: { occurredAt: "DESC", createdAt: "DESC", id: "DESC" } as any,
       });
-    if (previous)
+    if (previous) {
+      const previousQuantity = Number(previous.quantityAfter) || 0;
       return {
-        quantity: Number(previous.quantityAfter) || 0,
+        quantity: previousQuantity,
         value: Number(previous.inventoryValueAfter) || 0,
-        cost: Number(previous.costPriceAfter) || 0,
+        // Price updates at zero stock intentionally have no transaction row.
+        // Re-read the price timeline so a later partial replay still starts
+        // with the latest cost even though the previous ledger row is older.
+        cost:
+          previousQuantity === 0
+            ? await this.costAt(productId, storeId, fromDate, manager)
+            : Number(previous.costPriceAfter) || 0,
       };
+    }
     return {
       quantity: 0,
       value: 0,
@@ -418,31 +426,35 @@ export class InventoryRecalculateService extends TransactionService {
     const orderIds: string[] = [];
     for (const event of events) {
       const oldCost = state.cost;
+      let quantity = 0;
+      let amount = 0;
+      let type: TransactionType;
+
       if (event.price) {
         state.cost = Number(event.price.costPrice) || 0;
         state.value = state.quantity * state.cost;
+        amount = Math.abs(state.quantity * (state.cost - oldCost));
+        type = state.cost >= oldCost ? TransactionType.IN : TransactionType.OUT;
+
+        // Đổi giá khi không có tồn không làm thay đổi giá trị tồn kho,
+        // không tạo transaction nhưng vẫn phải giữ cost mới cho các event sau.
+        if (!amount) continue;
       } else {
         const signedQty = (event.sign || 1) * event.quantity;
-        const amount = Math.abs(signedQty * state.cost);
+        quantity = Math.abs(event.quantity);
+        amount = Math.abs(signedQty * state.cost);
         state.quantity += signedQty;
-        state.value += (event.sign || 1) * amount;
         state.value = state.quantity * state.cost;
+        type = signedQty > 0 ? TransactionType.IN : TransactionType.OUT;
       }
+
       const tx = this.transactionRepository.getRepository(em).create({
         occurredAt: event.occurredAt,
         productId,
         storeId,
-        quantity: event.price ? 0 : (event.sign || 1) * event.quantity,
-        amount: event.price
-          ? Math.abs(state.quantity * (state.cost - oldCost))
-          : Math.abs((event.sign || 1) * event.quantity * state.cost),
-        type: event.price
-          ? state.cost >= oldCost
-            ? TransactionType.IN
-            : TransactionType.OUT
-          : (event.sign || 1) > 0
-            ? TransactionType.IN
-            : TransactionType.OUT,
+        quantity,
+        amount,
+        type,
         costPriceAfter: state.cost,
         quantityAfter: state.quantity,
         inventoryValueAfter: state.value,

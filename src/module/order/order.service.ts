@@ -206,6 +206,11 @@ export class OrderService extends BaseService<Order> {
       };
     if (entity.status === OrderStatus.COMPLETED)
       return { can: false, reason: "Phiếu đã được hoàn tất" };
+
+    if (entity.status === OrderStatus.CANCELED) {
+      return { can: false, reason: "Không thể hoàn tất phiếu đã hủy" };
+    }
+
     return { can: true };
   }
 
@@ -951,7 +956,6 @@ export class OrderService extends BaseService<Order> {
     const run = async (em: EntityManager): Promise<Order | null> => {
       await this.validateBeforeUpdate(id, payload, em, req);
       const current = await this.repository.findById(id, em);
-      if (!current) throw new Error("order.not_found");
       const hasIncomeExpenses = payload.incomeExpenses !== undefined;
       const preparedLines = hasLines
         ? {
@@ -1007,6 +1011,9 @@ export class OrderService extends BaseService<Order> {
   }
 
   async complete(id: string, req?: RequestContext): Promise<Order | null> {
+    const existing = await this.getById(id, req);
+    const canComplete = await this.canComplete(existing, req);
+    if (!canComplete.can) throw new BadRequestError(canComplete.reason);
     return this.update(
       id,
       { status: OrderStatus.COMPLETED, occurredAt: new Date() },
@@ -1015,6 +1022,9 @@ export class OrderService extends BaseService<Order> {
     );
   }
   async cancel(id: string, req?: RequestContext): Promise<Order | null> {
+    const existing = await this.getById(id, req);
+    const canCancel = await this.canCancel(existing, req);
+    if (!canCancel.can) throw new BadRequestError(canCancel.reason);
     return this.update(
       id,
       { status: OrderStatus.CANCELED, canceledAt: new Date() },
