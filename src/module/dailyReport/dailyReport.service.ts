@@ -265,7 +265,7 @@ export class DailyReportService extends BaseService<DailyReport> {
       .andWhere('"incomeExpense"."orderId" IS NULL')
       .andWhere('"incomeExpense"."occurredAt" BETWEEN :start AND :end', { start, end })
       .andWhere(
-        '(("incomeExpense"."type" = :expense AND "incomeExpense"."partnerId" IS NULL) OR ("incomeExpense"."type" = :income AND "incomeExpense"."partnerId" IS NOT NULL))',
+        '(("incomeExpense"."type" = :expense AND "incomeExpense"."affectsDebt" = false) OR ("incomeExpense"."type" = :income AND "incomeExpense"."affectsDebt" = true AND "incomeExpense"."paymentPartyType" = \'customer\'))',
         { expense: IncomeExpenseType.EXPENSE, income: IncomeExpenseType.INCOME },
       )
       .orderBy('"incomeExpense"."occurredAt"', "ASC")

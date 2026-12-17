@@ -38,6 +38,8 @@ import { analysisModule } from "@/module/analysis";
 import { transferNoteModule } from "@/module/transferNote";
 import { dailyReportModule } from "@/module/dailyReport";
 
+import { reportsModule } from "@/module/reports/reports.route";
+
 // ================== Container Setup ====================
 export const container = new Container();
 
@@ -80,4 +82,5 @@ container.load(
   analysisModule,
   transferNoteModule,
   dailyReportModule,
+  reportsModule,
 );

@@ -174,7 +174,7 @@ export class AnalysisRepository {
        FROM income_expenses ie
        LEFT JOIN attributes category ON category.id = ie."categoryId"
        LEFT JOIN stores s ON s.id = ie."storeId"
-       WHERE ie."deletedAt" IS NULL AND ie.status = $1 AND ie.type = $2 AND ie."partnerId" IS NULL
+       WHERE ie."deletedAt" IS NULL AND ie.status = $1 AND ie.type = $2 AND ie."affectsDebt" = false AND ie."orderId" IS NULL
          AND COALESCE(category.name, '') <> 'Ná»™p thuáº¿ VAT'
          AND timezone($3, ie."occurredAt")::date >= $4::date AND timezone($3, ie."occurredAt")::date < $5::date ${branch}
        GROUP BY category.name, ie."storeId", s.name ORDER BY total DESC`,
@@ -187,8 +187,8 @@ export class AnalysisRepository {
     const branch = this.scope("ie", scope, params);
     const rows = await DatabaseConfig.query(
       `SELECT
-        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $3 AND ie."partnerId" IS NULL AND COALESCE(category.name, '') <> 'Ná»™p thuáº¿ VAT'), 0)::float AS "otherCost",
-        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $2 AND ie."partnerId" IS NULL), 0)::float AS "otherIncome"
+        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $3 AND ie."affectsDebt" = false AND ie."orderId" IS NULL AND COALESCE(category.name, '') <> 'Ná»™p thuáº¿ VAT'), 0)::float AS "otherCost",
+        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $2 AND ie."affectsDebt" = false AND ie."orderId" IS NULL), 0)::float AS "otherIncome"
        FROM income_expenses ie
        LEFT JOIN attributes category ON category.id = ie."categoryId"
        WHERE ie."deletedAt" IS NULL AND ie.status = $1
@@ -204,8 +204,8 @@ export class AnalysisRepository {
     const branch = this.scope("ie", scope, params);
     const rows = await DatabaseConfig.query(
       `SELECT COALESCE(s.name, 'KhĂ´ng xĂ¡c Ä‘á»‹nh') AS branch,
-        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $3 AND ie."partnerId" IS NULL AND COALESCE(category.name, '') <> 'Ná»™p thuáº¿ VAT'), 0)::float AS "otherCost",
-        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $2 AND ie."partnerId" IS NULL), 0)::float AS "otherIncome"
+        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $3 AND ie."affectsDebt" = false AND ie."orderId" IS NULL AND COALESCE(category.name, '') <> 'Ná»™p thuáº¿ VAT'), 0)::float AS "otherCost",
+        COALESCE(SUM(ie.amount) FILTER (WHERE ie.type = $2 AND ie."affectsDebt" = false AND ie."orderId" IS NULL), 0)::float AS "otherIncome"
        FROM income_expenses ie
        LEFT JOIN attributes category ON category.id = ie."categoryId"
        LEFT JOIN stores s ON s.id = ie."storeId"
@@ -479,14 +479,23 @@ export class AnalysisRepository {
   }
 
   async getProductClassificationData(scope: AnalysisScope): Promise<Record<string, unknown>[]> {
-    const params: unknown[] = [Array.isArray(scope.storeIds) ? scope.storeIds : scope.branch === "all" ? null : [scope.branch]];
+    const storeIds = scope.storeIds ?? (scope.branch === "all" ? null : [scope.branch]);
     return DatabaseConfig.query(
-      `SELECT COALESCE(a.name, 'ChÆ°a phĂ¢n loáº¡i') AS group, COUNT(*)::int AS count,
-        COALESCE(SUM(CASE WHEN $1::uuid IS NULL THEN (p."stockMetadata"->'total'->>'value')::float ELSE (p."stockMetadata"->'byStore'->($1::text)->>'value')::float END), 0)::float AS value
+      `SELECT COALESCE(a.name, 'Chưa phân loại') AS "group", COUNT(*)::int AS count,
+        COALESCE(SUM(CASE WHEN $1::uuid[] IS NULL
+          THEN (p."stockMetadata"->'total'->>'value')::numeric
+          ELSE (
+            SELECT SUM((p."stockMetadata"->'byStore'->selected."storeId"::text->>'value')::numeric)
+            FROM (SELECT DISTINCT unnest($1::uuid[]) AS "storeId") selected
+          )
+        END), 0)::float AS value
        FROM products p LEFT JOIN attributes a ON a.id = p."groupId"
-       WHERE p."deletedAt" IS NULL AND ($1::uuid[] IS NULL OR EXISTS (SELECT 1 FROM store_products sp WHERE sp."productId" = p.id AND sp."storeId" = ANY($1::uuid[])))
-       GROUP BY a.name ORDER BY value DESC`,
-      params,
+       WHERE p."deletedAt" IS NULL AND ($1::uuid[] IS NULL OR EXISTS (
+         SELECT 1 FROM store_products sp
+         WHERE sp."productId" = p.id AND sp."storeId" = ANY($1::uuid[]) AND sp."deletedAt" IS NULL
+       ))
+       GROUP BY 1 ORDER BY value DESC`,
+      [storeIds],
     );
   }
 

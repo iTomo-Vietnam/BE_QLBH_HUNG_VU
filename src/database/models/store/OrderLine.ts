@@ -57,6 +57,15 @@ export class OrderLine extends BaseEntity {
   subTotal: number;
 
   @Column(BaseNumericColumnOptions)
+  taxRate: number;
+
+  @Column(BaseNumericColumnOptions)
+  discountAmount: number;
+
+  @Column(BaseNumericColumnOptions)
+  taxAmount: number;
+
+  @Column(BaseNumericColumnOptions)
   totalCost: number;
 
   /** Cost snapshot used by reports after the product itself is removed. */

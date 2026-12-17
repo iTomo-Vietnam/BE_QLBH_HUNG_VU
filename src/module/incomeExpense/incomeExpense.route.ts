@@ -22,6 +22,7 @@ export class IncomeExpenseRouter {
       permissionMiddleware(permission, "read"),
       controller.getAllWithPagination,
     );
+    this.router.get("/payment-employees", permissionMiddleware(permission, "read"), controller.getPaymentEmployees);
     this.router.get(
       "/:id",
       zodValidate(IncomeExpenseParamsSchema, "params"),

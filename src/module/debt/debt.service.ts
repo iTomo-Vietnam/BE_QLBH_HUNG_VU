@@ -8,6 +8,7 @@ import {
 import { DebtSide, TransactionType } from "@/shared/constants/enum";
 import { TransactionService } from "@/shared/base/TransactionService";
 import { ApiResponse } from "@/shared/types/interfaces";
+import { reportStores } from "@/module/reports/reports.validator";
 import { FileHelper } from "@/shared/utils/file.helper";
 import { PARTNER_TYPES } from "../partner/partner.types";
 import { PartnerRepository } from "../partner/partner.repository";
@@ -68,6 +69,7 @@ export class DebtService extends TransactionService {
 
   async getPartnerDebtReport(
     params: GetPartnerDebtReportQueryDto,
+    allowedStores?: string[],
   ): Promise<ApiResponse<DebtReportRow[]>> {
     const manager = await this.getManager();
     const page = Math.max(1, Number(params.page) || 1);
@@ -97,7 +99,7 @@ export class DebtService extends TransactionService {
     );
 
     const partnerIds = partnersResult.data.map((partner) => partner.id);
-    const ledger = await this.getLedgerRows(partnerIds, side, endAt, manager);
+    const ledger = await this.getLedgerRows(partnerIds, side, endAt, manager, undefined, reportStores(params, allowedStores), !params.storeIds?.length && !params.storeId);
 
     const rows = new Map<string, DebtReportRow>();
     for (const partner of partnersResult.data) {
@@ -179,6 +181,7 @@ export class DebtService extends TransactionService {
 
   async getTransactionDetails(
     params: GetTransactionDetailsQueryDto,
+    allowedStores?: string[],
   ): Promise<ApiResponse<DebtTransaction[]>> {
     const manager = await this.getManager();
     const side = params.side || DebtSide.RECEIVABLE;
@@ -189,6 +192,7 @@ export class DebtService extends TransactionService {
       side,
       endAt,
       manager,
+      undefined, reportStores(params, allowedStores), !params.storeIds?.length && !params.storeId,
     );
 
     const filteredLedger = ledger.filter((row) =>
@@ -346,22 +350,27 @@ export class DebtService extends TransactionService {
     endAt: Date,
     manager: EntityManager,
     excludeId?: string,
+    storeIds?: string[],
+    includeGlobalAdjustments = true,
   ): Promise<DebtLedgerRow[]> {
     if (partnerIds.length === 0) return [];
 
-    const transactions = await this.transactionRepository
-      .getRepository(manager)
-      .find({
-        where: {
-          partnerId: In(partnerIds),
-          side,
-          occurredAt: LessThanOrEqual(endAt),
-          deletedAt: IsNull(),
-        } as any,
-        order: { occurredAt: "ASC", createdAt: "ASC", id: "ASC" } as any,
-      });
+    if (storeIds?.length === 0) return [];
+    const query = this.transactionRepository.getRepository(manager).createQueryBuilder("tx")
+      .where("tx.partnerId IN (:...partnerIds)", { partnerIds })
+      .andWhere("tx.side = :side", { side })
+      .andWhere("tx.occurredAt <= :endAt", { endAt })
+      .andWhere("tx.deletedAt IS NULL");
+    if (storeIds) {
+      query.leftJoin("orders", "o", "o.id = tx.refId AND tx.refType IN ('sale','sale_return','purchase','purchase_return','shipping_fee')")
+        .leftJoin("income_expenses", "ie", "ie.id = tx.refId AND tx.refType IN ('income','expense')")
+        .andWhere('COALESCE(o."storeId",ie."storeId") IN (:...storeIds)', { storeIds });
+    }
+    const transactions = await query.getMany();
 
-    const adjustments = await this.debtAdjustmentRepository
+    // Opening adjustments belong to the partner globally. A branch-specific view
+    // includes only documents attributable to that branch.
+    const adjustments = !includeGlobalAdjustments ? [] : await this.debtAdjustmentRepository
       .getRepository(manager)
       .find({
         where: {

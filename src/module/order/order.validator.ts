@@ -20,6 +20,7 @@ export const OrderLineSchema = BaseLineSchema.extend({
   unitId: z.uuid().nullish(),
   quantity: z.number().positive(),
   unitPrice: z.number().min(0),
+  taxRate: z.number().min(0).max(100).optional(),
 });
 
 export const CreateOrderSchema = BaseCreateSchema.extend({
@@ -40,6 +41,7 @@ export const CreateOrderSchema = BaseCreateSchema.extend({
   returnDiscountType: z.enum(RateType).optional().default(RateType.AMOUNT),
   returnDiscountValue: z.number().nullish(),
 
+  vatMode: z.enum(["order", "line"]).optional(),
   taxType: z.enum(RateType).optional().default(RateType.AMOUNT),
   taxValue: z.number().nullish(),
 
@@ -113,6 +115,7 @@ export const UpdateOrderSchema = BaseUpdateSchema.extend({
   returnDiscountType: z.enum(RateType).optional(),
   returnDiscountValue: z.number().optional(),
 
+  vatMode: z.enum(["order", "line"]).optional(),
   taxType: z.enum(RateType).optional(),
   taxValue: z.number().optional(),
 
