@@ -6,11 +6,13 @@ export const ANALYSIS_TYPES = {
 };
 
 export type AnalysisSortBy =
+  | "quantity"
   | "revenue"
   | "returns"
   | "netRevenue"
   | "grossProfit"
-  | "invoiceCount";
+  | "invoiceCount"
+  | "value";
 
 export type AnalysisGranularity = "day" | "week" | "month";
 
@@ -35,6 +37,9 @@ export interface AnalysisQuery {
   storeId?: string;
   storeIds?: string[];
   sortBy?: AnalysisSortBy;
+  sortOrder?: "ASC" | "DESC" | "asc" | "desc";
+  page?: number;
+  size?: number;
   timezone?: string;
 }
 
@@ -52,6 +57,7 @@ export interface AnalysisTopRow {
   netRevenue: number;
   grossProfit: number;
   invoiceCount: number;
+  quantity: number;
   returnQuantity: number;
   returnRatio: number;
   averageOrder: number;
