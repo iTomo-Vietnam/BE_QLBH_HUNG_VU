@@ -90,6 +90,10 @@ export class Order extends StoreEntity {
   @Column(BaseNullableNumericColumnOptions)
   discountValue: number | null;
 
+  // Chế độ VAT của hàng bán (hoặc hàng hoàn theo hóa đơn gốc).
+  @Column({ type: "varchar", default: "order" })
+  vatMode: "order" | "line";
+
   // TODO ===== Tax =====
   @Column({ type: "enum", enum: RateType, default: RateType.AMOUNT })
   taxType: RateType;

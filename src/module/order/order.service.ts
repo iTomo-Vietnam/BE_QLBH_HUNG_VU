@@ -1,3 +1,4 @@
+import { PaymentPartyType } from "@/database/models/store/IncomeExpense";
 import { inject, injectable } from "inversify";
 import { DeepPartial, EntityManager, In, IsNull, LessThan } from "typeorm";
 import { withTransaction } from "@/shared/base/TransactionManager";
@@ -45,6 +46,8 @@ import { TRANSFER_NOTE_TYPES } from "@/module/transferNote/transferNote.types";
 import { TransferNoteService } from "@/module/transferNote/transferNote.service";
 import { PRODUCT_PRICE_HISTORY_TYPES } from "@/module/productPriceHistory/productPriceHistory.types";
 import { ProductPriceHistoryRepository } from "@/module/productPriceHistory/productPriceHistory.repository";
+
+import { calculateLineVat } from "./lineVat";
 
 const calculateRateAmount = (
   baseAmount: number,
@@ -237,6 +240,7 @@ export class OrderService extends BaseService<Order> {
       throw new Error("order.return.source_invalid");
     }
 
+    data.vatMode = source.vatMode || "order";
     const existingReturns = await this.repository.getRepository(manager).find({
       where: {
         refOrderId: data.refOrderId,
@@ -270,6 +274,7 @@ export class OrderService extends BaseService<Order> {
       if (!sourceLine || sourceLine.productId !== line.productId) {
         throw new Error("order.return.line_not_in_source");
       }
+      if (data.vatMode === "line") line.taxRate = sourceLine.taxRate;
       const available = Math.max(
         0,
         Number(sourceLine.quantity || 0) -
@@ -389,6 +394,11 @@ export class OrderService extends BaseService<Order> {
       if (categoryId && !categorySnapshot)
         throw new Error("category.not_found");
 
+      const partnerId = data.partnerId || null;
+      const paymentPartyType = !partnerId ? PaymentPartyType.OTHER
+        : data.type === OrderType.PURCHASE || data.type === OrderType.PURCHASE_RETURN
+          ? PaymentPartyType.SUPPLIER
+          : PaymentPartyType.CUSTOMER;
       prepared.push({
         storeId,
         code: item.code || (await generateCode(type, data.storeId)),
@@ -400,7 +410,9 @@ export class OrderService extends BaseService<Order> {
         fundSnapshot,
         categoryId,
         categorySnapshot,
-        partnerId: item.partnerId || data.partnerId || null,
+        partnerId,
+        paymentPartyType,
+        affectsDebt: Boolean(partnerId),
         partnerSnapshot: data.partnerSnapshot || null,
         amount,
         description:
@@ -561,7 +573,25 @@ export class OrderService extends BaseService<Order> {
       (data.returnLines || []) as DeepPartial<OrderLine>[],
     );
 
-    const discountAmount = Math.min(
+    const customSale = data.type === OrderType.SALE && data.vatMode === "line";
+    const customReturn = data.type === OrderType.SALE_RETURN && data.vatMode === "line";
+    const applyLineVat = (
+      lines: DeepPartial<OrderLine>[],
+      discountType?: RateType,
+      discountValue?: number | null,
+    ) => {
+      const totals = calculateLineVat(lines, discountType, discountValue);
+      lines.forEach((line, index) => {
+        const { subTotal, discountAmount, taxAmount } = totals.amounts[index];
+        Object.assign(line, { subTotal, discountAmount, taxAmount });
+      });
+      return totals;
+    };
+    const saleVat = customSale ? applyLineVat(data.lines || [], data.discountType, data.discountValue) : undefined;
+    const returnVat = customReturn ? applyLineVat(data.returnLines || [], data.returnDiscountType, data.returnDiscountValue) : undefined;
+    if (saleVat) sale.grossAmount = saleVat.grossAmount;
+    if (returnVat) returned.grossAmount = returnVat.grossAmount;
+    const discountAmount = saleVat?.discountAmount ?? Math.min(
       sale.grossAmount,
       calculateRateAmount(
         sale.grossAmount,
@@ -570,12 +600,12 @@ export class OrderService extends BaseService<Order> {
       ),
     );
     const netAmount = Math.max(0, sale.grossAmount - discountAmount);
-    const taxAmount = calculateRateAmount(
+    const taxAmount = saleVat?.taxAmount ?? calculateRateAmount(
       netAmount,
       data.taxType,
       data.taxValue,
     );
-    const returnDiscountAmount = Math.min(
+    const returnDiscountAmount = returnVat?.discountAmount ?? Math.min(
       returned.grossAmount,
       calculateRateAmount(
         returned.grossAmount,
@@ -587,7 +617,7 @@ export class OrderService extends BaseService<Order> {
       0,
       returned.grossAmount - returnDiscountAmount,
     );
-    const returnTaxAmount = calculateRateAmount(
+    const returnTaxAmount = returnVat?.taxAmount ?? calculateRateAmount(
       returnNetAmount,
       data.returnTaxType,
       data.returnTaxValue,
@@ -697,6 +727,7 @@ export class OrderService extends BaseService<Order> {
     Object.assign(data, {
       type: current.type,
       storeId: current.storeId,
+      vatMode: merged.vatMode,
       lines: merged.lines,
       returnLines: merged.returnLines,
       shipperId: merged.shipperId,

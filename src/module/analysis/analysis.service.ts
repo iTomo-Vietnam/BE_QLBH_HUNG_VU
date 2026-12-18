@@ -81,6 +81,15 @@ export class AnalysisService {
     return { range, businessIndicator: this.aggregateSeries(daily, range), branches };
   }
 
+  async getSaleTopStores(branch: string | string[], query: AnalysisQuery) {
+    const range = resolveAnalysisRange(query.period);
+    const scope = this.scope(branch, query);
+    const rows = await this.repository.getBranches(scope, range, query.sortBy || defaultSort);
+    const size = Math.max(1, Math.min(query.size ?? 10, 100));
+    const page = Math.max(query.page ?? 1, 1);
+    return { range, page, size, total: rows.length, rows: rows.slice((page - 1) * size, page * size) };
+  }
+
   async getSaleOverviewTop(
     branch: string | string[],
     query: AnalysisQuery,
@@ -89,8 +98,11 @@ export class AnalysisService {
     const range = resolveAnalysisRange(query.period);
     const previous = resolvePreviousRange(range);
     const sortBy = query.sortBy || defaultSort;
-    const rows = await this.repository.getTop(this.scope(branch, query), range, previous, sortBy, kind);
-    return { range, sortBy, rows };
+    const page = Math.max(query.page ?? 1, 1);
+    const size = Math.max(1, Math.min(query.size ?? 10, 100));
+    const sortOrder = query.sortOrder?.toUpperCase() === "ASC" ? "ASC" : "DESC";
+    const rows = await this.repository.getTop(this.scope(branch, query), range, previous, sortBy, kind, page, size, sortOrder);
+    return { range, page, size, total: rows[0]?.totalCount ?? 0, sortBy, sortOrder, rows };
   }
 
   async getSaleOverview(branch: string | string[], query: AnalysisQuery): Promise<SaleOverviewData> {
@@ -276,9 +288,20 @@ export class AnalysisService {
   }
 
   async getProductOverview(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); const previous = resolvePreviousRange(range); return { range, metrics: {}, rows: await this.repository.getTop(this.scope(branch, query), range, previous, query.sortBy || defaultSort, "product") }; }
+  async getProductOverviewMetrics(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, metrics: await this.repository.getProductOverviewMetrics(this.scope(branch, query), range) }; }
+  async getProductOverviewTop(branch: string | string[], query: AnalysisQuery, kind: "product" | "group") { const range = resolveAnalysisRange(query.period); const previous = resolvePreviousRange(range); const sortBy = query.sortBy ?? "netRevenue"; const sortOrder = query.sortOrder?.toUpperCase() === "ASC" ? "ASC" : "DESC"; const rows = await this.repository.getTop(this.scope(branch, query), range, previous, sortBy, kind, query.page ?? 1, query.size ?? 10, sortOrder); return { range, page: query.page ?? 1, size: query.size ?? 10, total: rows[0]?.totalCount ?? 0, sortBy, sortOrder, rows }; }
+  async getProductInventoryMetrics(branch: string | string[], query: AnalysisQuery) { return { metrics: await this.repository.getProductInventoryMetrics(this.scope(branch, query)) }; }
+  async getProductInventoryTop(branch: string | string[], query: AnalysisQuery, kind: "product" | "category") { const sortBy = query.sortBy === "quantity" ? "quantity" : "value"; const sortOrder = query.sortOrder?.toUpperCase() === "ASC" ? "ASC" : "DESC"; const rows = await this.repository.getInventoryTop(this.scope(branch, query), kind, sortBy, sortOrder, query.page ?? 1, query.size ?? 10); return { page: query.page ?? 1, size: query.size ?? 10, total: Number(rows[0]?.total_count || 0), sortBy, sortOrder, rows }; }
   async getProductInventory(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, metrics: {}, rows: await this.repository.getInventoryData(this.scope(branch, query), range) }; }
   async getProductClassification(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, metrics: {}, rows: await this.repository.getProductClassificationData(this.scope(branch, query)) }; }
   async getCustomerOverview(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, metrics: {}, rows: await this.repository.getCustomerOverviewData(this.scope(branch, query), range) }; }
+  async getCustomerOverviewMetrics(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, metrics: await this.repository.getCustomerOverviewMetrics(this.scope(branch, query), range) }; }
+  async getCustomerOverviewFlow(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, rows: await this.repository.getCustomerOverviewFlow(this.scope(branch, query), range) }; }
+  async getCustomerOverviewRevenue(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, rows: await this.repository.getCustomerOverviewRevenue(this.scope(branch, query), range) }; }
   async getCustomerClassification(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, metrics: {}, rows: await this.repository.getCustomerData(this.scope(branch, query)) }; }
   async getReceivable(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, metrics: {}, rows: await this.repository.getReceivable(this.scope(branch, query), range) }; }
+  async getCustomerDebtMetrics(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); const rows = await this.repository.getReceivable(this.scope(branch, query), range); return { metrics: { customerCount: rows.filter((row: any) => Number(row.amount) > 0).length, receivableAmount: rows.reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0) } }; }
+  async getCustomerDebtFluctuation(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, rows: await this.repository.getReceivable(this.scope(branch, query), range) }; }
+  async getCustomerDebtStatisticsByDays(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); return { range, rows: await this.repository.getReceivable(this.scope(branch, query), range) }; }
+  async getCustomerDebtTopCustomers(branch: string | string[], query: AnalysisQuery) { const range = resolveAnalysisRange(query.period); const sortOrder = query.sortOrder?.toUpperCase() === "ASC" ? "ASC" : "DESC"; const allRows = await this.repository.getReceivable(this.scope(branch, query), range); const size = Math.max(1, Math.min(query.size ?? 10, 100)); const page = Math.max(query.page ?? 1, 1); return { page, size, total: allRows.length, rows: allRows.sort((a: any, b: any) => (Number(a.amount) - Number(b.amount)) * (sortOrder === "ASC" ? 1 : -1)).slice((page - 1) * size, page * size) }; }
 }

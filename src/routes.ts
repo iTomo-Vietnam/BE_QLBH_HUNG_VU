@@ -85,6 +85,8 @@ import { TransferNoteRouter } from "@/module/transferNote/transferNote.route";
 import { DAILY_REPORT_TYPES } from "@/module/dailyReport/dailyReport.types";
 import { DailyReportRouter } from "@/module/dailyReport/dailyReport.route";
 
+import { ReportsRouter } from "@/module/reports/reports.route";
+
 const router = Router();
 router.use(companyResolver);
 router.get("/code", getCode);
@@ -93,6 +95,7 @@ router.use(
   container.get<AuthRouter>(AUTH_TYPES.AuthRouter).getRouter(),
 );
 router.use(authenticate, authorization);
+router.use("/reports", container.get(ReportsRouter).router);
 router.use("/log", container.get<LogRouter>(LOG_TYPES.LogRouter).getRouter());
 router.use(
   "/excel",

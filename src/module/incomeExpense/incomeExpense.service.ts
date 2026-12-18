@@ -10,7 +10,10 @@ import {
   IncomeExpense,
   IncomeExpenseStatus,
   IncomeExpenseType,
+  PaymentPartyType,
 } from "@/database/models/store/IncomeExpense";
+import { PartnerType } from "@/database/models/Partner";
+import { User } from "@/database/models/User";
 import { Order, OrderStatus } from "@/database/models/store/Order";
 import { BaseService } from "@/shared/base/BaseService";
 import { RequestContext } from "@/shared/types/interfaces";
@@ -35,7 +38,7 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
   protected repository: IncomeExpenseRepository;
   protected uniqueFields: (keyof IncomeExpense)[] = ["code"];
   protected uniqueScope: (keyof IncomeExpense)[] = ["storeId"];
-  protected searchableFields = ["code", "description"];
+  protected searchableFields = ["code", "description", "payerName"];
   protected timeField: keyof IncomeExpense = "occurredAt";
   constructor(
     @inject(INCOME_EXPENSE_TYPES.Repository)
@@ -52,6 +55,22 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
   ) {
     super();
     this.repository = repository;
+  }
+
+  async getPaymentEmployees(keyword: string, storeIds?: string[]): Promise<Partial<User>[]> {
+    if (storeIds?.length === 0) return [];
+    const { manager } = this.repository.getRepository();
+    const query = manager.getRepository(User).createQueryBuilder("employee")
+      .select(["employee.id", "employee.code", "employee.name"])
+      .where("employee.isActive = true")
+      .andWhere("(employee.name ILIKE :keyword OR employee.code ILIKE :keyword)", { keyword: `%${keyword}%` });
+    if (storeIds) {
+      query.andWhere(`EXISTS (
+        SELECT 1 FROM store_users su WHERE su."userId" = employee.id
+          AND su."deletedAt" IS NULL AND su."storeId" IN (:...storeIds)
+      )`, { storeIds });
+    }
+    return query.orderBy("employee.name", "ASC").addOrderBy("employee.id", "ASC").take(25).getMany();
   }
 
   protected async attachActions(
@@ -86,7 +105,7 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
       data.status = IncomeExpenseStatus.COMPLETED;
     }
     await this.fundRepository.attachInfo(data, manager);
-    await this.partnerRepository.attachInfo(data, manager);
+    await this.normalizePaymentParty(data, manager);
     if (data.categoryId) {
       await this.attributeRepository.attachInfo(data as any, manager);
       if (!data.categorySnapshot) throw new Error("category.not_found");
@@ -119,9 +138,7 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
     if (data.fundId !== undefined) {
       await this.fundRepository.attachInfo(data, manager);
     }
-    if (data.partnerId !== undefined) {
-      await this.partnerRepository.attachInfo(data, manager);
-    }
+    await this.normalizePaymentParty(data, manager, current);
     if (data.categoryId !== undefined) {
       data.categorySnapshot = null;
       if (data.categoryId) {
@@ -343,6 +360,52 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
     );
 
     return { ...totals, filterItems };
+  }
+
+  private async normalizePaymentParty(
+    data: DeepPartial<IncomeExpense>,
+    manager: EntityManager,
+    current?: IncomeExpense,
+  ): Promise<void> {
+    const partnerId = data.partnerId === undefined ? current?.partnerId : data.partnerId;
+    if (partnerId) {
+      data.partnerId = partnerId;
+      await this.partnerRepository.attachInfo(data, manager);
+      if (!data.partnerSnapshot) throw new Error("partner.not_found");
+    }
+
+    const partnerType = data.partnerSnapshot?.type;
+    const inferredParty = partnerType === PartnerType.CUSTOMER
+      ? PaymentPartyType.CUSTOMER
+      : partnerType === PartnerType.SUPPLIER ? PaymentPartyType.SUPPLIER : PaymentPartyType.OTHER;
+    const party = data.paymentPartyType ??
+      (data.partnerId !== current?.partnerId ? inferredParty : current?.paymentPartyType) ??
+      inferredParty;
+    const debtEligible = party === PaymentPartyType.CUSTOMER || party === PaymentPartyType.SUPPLIER;
+
+    if (debtEligible) {
+      if (!partnerId || party !== inferredParty) throw new Error("incomeExpense.payment_partner_invalid");
+    } else {
+      data.partnerId = null;
+      data.partnerSnapshot = null;
+    }
+
+    data.paymentPartyType = party;
+    data.affectsDebt = debtEligible && (data.affectsDebt ??
+      (current?.paymentPartyType === party ? current.affectsDebt : true));
+
+    if (current?.orderId &&
+      (data.paymentPartyType !== current.paymentPartyType || data.affectsDebt !== current.affectsDebt)) {
+      throw new Error("incomeExpense.order_partner_locked");
+    }
+
+    const employeeId = data.paymentEmployeeId === undefined ? current?.paymentEmployeeId : data.paymentEmployeeId;
+    if (party === PaymentPartyType.EMPLOYEE && !employeeId) {
+      throw new Error("incomeExpense.payment_employee_required");
+    }
+    if (data.paymentEmployeeId && !(await manager.getRepository(User).existsBy({ id: data.paymentEmployeeId }))) {
+      throw new Error("user.not_found");
+    }
   }
 
   private getStatusForOrder(status: OrderStatus): IncomeExpenseStatus {

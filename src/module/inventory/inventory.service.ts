@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
-import { In, IsNull } from "typeorm";
+import { reportStores } from "@/module/reports/reports.validator";
+import { In, IsNull, LessThanOrEqual } from "typeorm";
 import { TransactionService } from "@/shared/base/TransactionService";
 import { ApiResponse } from "@/shared/types/interfaces";
 import {
@@ -37,106 +38,52 @@ export class InventoryService extends TransactionService {
     const manager = await this.getManager();
     const startAt = params.startAt ? new Date(params.startAt) : new Date(0);
     const endAt = params.endAt ? new Date(params.endAt) : new Date();
-    const productQb = this.productRepository
-      .getRepository(manager)
-      .createQueryBuilder("p")
-      .where("p.deletedAt IS NULL");
-    if (params.productIds?.length)
-      productQb.andWhere("p.id IN (:...productIds)", {
-        productIds: params.productIds,
-      });
-    if (params.keyword)
-      productQb.andWhere("(p.code ILIKE :keyword OR p.name ILIKE :keyword)", {
-        keyword: `%${params.keyword}%`,
-      });
-    const products = await productQb.getMany();
-    const transactions = await this.transactionRepository
-      .getRepository(manager)
-      .find({
-        where: { deletedAt: IsNull() } as any,
-        order: { occurredAt: "ASC", createdAt: "ASC" } as any,
-      });
-    const requestedStores = params.storeIds?.length
-      ? new Set(params.storeIds)
-      : params.storeId
-        ? new Set([params.storeId])
-        : Array.isArray(accessibleStoreIds)
-          ? new Set(accessibleStoreIds)
-          : undefined;
-    if (requestedStores && Array.isArray(accessibleStoreIds)) {
-      for (const storeId of requestedStores) {
-        if (!accessibleStoreIds.includes(storeId)) requestedStores.delete(storeId);
+    const storeIds = reportStores(params, accessibleStoreIds);
+    const metrics = ["openingQuantity", "openingAmount", "inQuantity", "inAmount", "outQuantity", "outAmount", "closingQuantity", "closingAmount"] as const;
+    const field = [...metrics, "name", "code"].find(key => key === params.sortBy) ?? "name";
+    const direction = params.sortOrder === "DESC" ? "DESC" : "ASC";
+    const values: unknown[] = [startAt, endAt, storeIds ?? null, params.productIds ?? null, `%${params.keyword || ""}%`];
+    const conditions: string[] = [];
+    for (const key of metrics) {
+      for (const [suffix, operator] of [["Gte", ">="], ["Lte", "<="], ["Gt", ">"], ["Lt", "<"], ["Eq", "="]]) {
+        const bound = params[key + suffix];
+        if (bound != null && Number.isFinite(Number(bound))) {
+          values.push(Number(bound));
+          conditions.push(`"${key}" ${operator} $${values.length}`);
+        }
       }
     }
-    const data = products.flatMap((product) => {
-      const productTransactions = transactions.filter(
-        (tx) =>
-          tx.productId === product.id &&
-          tx.occurredAt <= endAt &&
-          (!requestedStores || requestedStores.has(tx.storeId)),
-      );
-      const stores = [...new Set(productTransactions.map((tx) => tx.storeId))];
-      return stores.map((storeId) => {
-        const rows = productTransactions.filter((tx) => tx.storeId === storeId);
-        const opening = rows.filter((tx) => tx.occurredAt < startAt).at(-1);
-        const period = rows.filter(
-          (tx) => tx.occurredAt >= startAt && tx.occurredAt <= endAt,
-        );
-        const incoming = period.filter(
-          (tx) =>
-            tx.type === TransactionType.IN &&
-            tx.refType !== InventoryRefType.PRODUCT_PRICE_UPDATE,
-        );
-        const outgoing = period.filter(
-          (tx) =>
-            tx.type === TransactionType.OUT &&
-            tx.refType !== InventoryRefType.PRODUCT_PRICE_UPDATE,
-        );
-        const priceChanges = period.filter(
-          (tx) => tx.refType === InventoryRefType.PRODUCT_PRICE_UPDATE,
-        );
-        return {
-          ...product,
-          storeId,
-          openingQuantity: Number(opening?.quantityAfter) || 0,
-          openingAmount: Number(opening?.inventoryValueAfter) || 0,
-          inQuantity: incoming.reduce(
-            (s, tx) => s + Math.abs(Number(tx.quantity) || 0),
-            0,
-          ),
-          inAmount: incoming.reduce((s, tx) => s + (Number(tx.amount) || 0), 0),
-          outQuantity: outgoing.reduce(
-            (s, tx) => s + Math.abs(Number(tx.quantity) || 0),
-            0,
-          ),
-          outAmount: outgoing.reduce(
-            (s, tx) => s + (Number(tx.amount) || 0),
-            0,
-          ),
-          priceAdjustmentAmount: priceChanges.reduce(
-            (s, tx) =>
-              s +
-              (Number(tx.amount) || 0) *
-                (tx.type === TransactionType.IN ? 1 : -1),
-            0,
-          ),
-          closingQuantity: Number(rows.at(-1)?.quantityAfter) || 0,
-          closingAmount: Number(rows.at(-1)?.inventoryValueAfter) || 0,
-        };
-      });
-    });
-    return {
-      statusCode: 200,
-      success: true,
-      message: "OK",
-      data,
-      pagination: {
-        currentPage: params.page || 1,
-        size: params.size || data.length,
-        totalRecords: data.length,
-        totalPages: 1,
-      },
-    };
+    const page = params.page ?? 1;
+    const size = params.size ?? 20;
+    const totals = metrics.map(key => `COALESCE(SUM("${key}"),0)::float AS "${key}"`).join(",");
+    const [result] = await manager.query(
+      `WITH movements AS (
+         SELECT t."productId", t."occurredAt", t.type,
+           CASE WHEN t.type = 'in' THEN 1 ELSE -1 END AS sign,
+           ABS(t.quantity) AS qty, ABS(t.amount) AS amt
+         FROM inventory_transactions t WHERE t."deletedAt" IS NULL AND t."occurredAt" <= $2
+           AND ($3::uuid[] IS NULL OR t."storeId" = ANY($3::uuid[]))
+           AND ($4::uuid[] IS NULL OR t."productId" = ANY($4::uuid[]))
+       ), stock AS (
+         SELECT p.id, p.name, p.code, json_build_object('name', u.name) AS unit,
+           COALESCE(SUM(sign * qty) FILTER (WHERE m."occurredAt" < $1),0)::float AS "openingQuantity",
+           COALESCE(SUM(sign * amt) FILTER (WHERE m."occurredAt" < $1),0)::float AS "openingAmount",
+           COALESCE(SUM(qty) FILTER (WHERE m."occurredAt" >= $1 AND sign = 1),0)::float AS "inQuantity",
+           COALESCE(SUM(amt) FILTER (WHERE m."occurredAt" >= $1 AND sign = 1),0)::float AS "inAmount",
+           COALESCE(SUM(qty) FILTER (WHERE m."occurredAt" >= $1 AND sign = -1),0)::float AS "outQuantity",
+           COALESCE(SUM(amt) FILTER (WHERE m."occurredAt" >= $1 AND sign = -1),0)::float AS "outAmount",
+           SUM(sign * qty)::float AS "closingQuantity", SUM(sign * amt)::float AS "closingAmount"
+         FROM movements m JOIN products p ON p.id = m."productId" LEFT JOIN attributes u ON u.id = p."baseUnitId"
+         WHERE p."deletedAt" IS NULL AND (p.code ILIKE $5 OR p.name ILIKE $5) GROUP BY p.id, u.name
+       ), filtered AS (SELECT * FROM stock ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}),
+       page_rows AS (SELECT * FROM filtered ORDER BY "${field}" ${direction}, id LIMIT $${values.length+1} OFFSET $${values.length+2})
+       SELECT COALESCE((SELECT json_agg(r ORDER BY "${field}" ${direction}, id) FROM page_rows r), '[]'::json) AS data,
+         COUNT(*)::int AS total, ${totals} FROM filtered`,
+      [...values, size, (page-1)*size],
+    );
+    const {data, total, ...summary} = result;
+    return { statusCode: 200, success: true, message: "OK", data, summary,
+      pagination: { currentPage: page, size, totalRecords: total, totalPages: Math.ceil(total/size) } };
   }
 
   async getTransactionDetails(
@@ -148,26 +95,13 @@ export class InventoryService extends TransactionService {
     const size = Math.max(1, Number(params.size) || 20);
     const startAt = params.startAt ? new Date(params.startAt) : new Date(0);
     const endAt = params.endAt ? new Date(params.endAt) : new Date();
-    const requestedStoreIds = params.storeId
-      ? [params.storeId]
-      : params.storeIds?.length
-        ? params.storeIds
-        : accessibleStoreIds;
-    const filteredStoreIds = Array.isArray(requestedStoreIds) && Array.isArray(accessibleStoreIds)
-      ? requestedStoreIds.filter((storeId) => accessibleStoreIds.includes(storeId))
-      : requestedStoreIds;
-    (params as any).storeId = filteredStoreIds?.length === 1 ? filteredStoreIds[0] : undefined;
-    (params as any).storeIds = filteredStoreIds;
+    const filteredStoreIds = reportStores(params, accessibleStoreIds);
+    const storeId = filteredStoreIds?.length === 1 ? filteredStoreIds[0] : undefined;
     const rows = await this.transactionRepository.getRepository(manager).find({
       where: {
         productId: params.productId,
-        ...(params.storeId
-          ? { storeId: params.storeId }
-          : Array.isArray(accessibleStoreIds)
-            ? { storeId: In(accessibleStoreIds) }
-          : Array.isArray(filteredStoreIds)
-            ? { storeId: In(filteredStoreIds) }
-            : {}),
+        occurredAt: LessThanOrEqual(endAt),
+        ...(filteredStoreIds ? { storeId: In(filteredStoreIds) } : {}),
         deletedAt: IsNull(),
       } as any,
       order: { occurredAt: "ASC", createdAt: "ASC", id: "ASC" } as any,
@@ -206,8 +140,8 @@ export class InventoryService extends TransactionService {
       if (tx.occurredAt > endAt) continue;
 
       if (!openingBalance && tx.occurredAt >= startAt) {
-        openingBalance = params.storeId
-          ? { ...getBalance(params.storeId) }
+        openingBalance = storeId
+          ? { ...getBalance(storeId) }
           : getTotalBalance();
       }
 
@@ -231,7 +165,7 @@ export class InventoryService extends TransactionService {
         totalOutAmount += amount;
       }
 
-      const runningBalance = params.storeId ? balance : getTotalBalance();
+      const runningBalance = storeId ? balance : getTotalBalance();
       const runningCostPrice = getCostPrice(runningBalance);
       const detail: InventoryTransactionDetail = {
         ...tx,
@@ -247,13 +181,13 @@ export class InventoryService extends TransactionService {
     }
 
     if (!openingBalance) {
-      openingBalance = params.storeId
-        ? { ...getBalance(params.storeId) }
+      openingBalance = storeId
+        ? { ...getBalance(storeId) }
         : getTotalBalance();
     }
 
-    const closingBalance = params.storeId
-      ? getBalance(params.storeId)
+    const closingBalance = storeId
+      ? getBalance(storeId)
       : getTotalBalance();
     const totalRecords = transactions.length;
     const totalPages = Math.ceil(totalRecords / size);

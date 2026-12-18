@@ -9,6 +9,7 @@ import {
 import {
   IncomeExpenseStatus,
   IncomeExpenseType,
+  PaymentPartyType,
 } from "@/database/models/store/IncomeExpense";
 import * as z from "zod";
 
@@ -21,6 +22,10 @@ const IncomeExpenseFields = {
   orderId: z.uuid().nullish(),
   categoryId: z.uuid().nullish(),
   partnerId: z.uuid().nullish(),
+  paymentPartyType: z.enum(PaymentPartyType).optional(),
+  affectsDebt: z.boolean().optional(),
+  paymentEmployeeId: z.uuid().nullish(),
+  payerName: z.string().trim().max(255).nullish(),
   description: z.string().trim().nullish(),
   amount: z.number().min(0).optional(),
 };
@@ -38,6 +43,10 @@ export const UpdateIncomeExpenseSchema = BaseUpdateSchema.extend({
   orderId: z.uuid().nullish(),
   categoryId: z.uuid().nullish(),
   partnerId: z.uuid().nullish(),
+  paymentPartyType: z.enum(PaymentPartyType).optional(),
+  affectsDebt: z.boolean().optional(),
+  paymentEmployeeId: z.uuid().nullish(),
+  payerName: z.string().trim().max(255).nullish(),
   description: z.string().trim().nullish(),
   amount: z.number().min(0).optional(),
 });

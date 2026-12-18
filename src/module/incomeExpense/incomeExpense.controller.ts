@@ -1,3 +1,4 @@
+import { asyncHandler } from "@/shared/utils/controller.utils";
 import { inject, injectable } from "inversify";
 import { IncomeExpense } from "@/database/models/store/IncomeExpense";
 import { BaseController } from "@/shared/base/BaseController";
@@ -9,6 +10,12 @@ import { Request, Response } from "express";
 export class IncomeExpenseController extends BaseController<IncomeExpense> {
   protected service: IncomeExpenseService;
   constructor(@inject(INCOME_EXPENSE_TYPES.Service) service: IncomeExpenseService) { super(); this.service = service; }
+
+  getPaymentEmployees = asyncHandler(async (req, res) => {
+    const keyword = typeof req.query.keyword === "string" ? req.query.keyword.trim().slice(0, 100) : "";
+    const data = await this.service.getPaymentEmployees(keyword, req.availableStoreIds);
+    res.json({ success: true, statusCode: 200, message: "OK", data });
+  });
 
   getAllWithPagination = async (
     req: Request,
