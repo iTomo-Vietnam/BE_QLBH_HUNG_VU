@@ -115,6 +115,10 @@ export class ProductExcelTemplate {
       req,
     );
     const products = result.data || [];
+    // Ẩn giá bán / giá vốn trong file xuất nếu người dùng không có quyền.
+    products.forEach((product) =>
+      this.productService.stripPricesByPermission(product, req),
+    );
     const groupPathMap = await this.getProductGroupPathMap();
     const sheet = this.createSheet(
       workbook,
