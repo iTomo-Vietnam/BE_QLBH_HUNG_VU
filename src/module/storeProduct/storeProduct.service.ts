@@ -6,6 +6,7 @@ import { BaseService } from "@/shared/base/BaseService";
 import { RequestContext } from "@/shared/types/interfaces";
 import { StoreProductRepository } from "./storeProduct.repository";
 import { STORE_PRODUCT_TYPES } from "./storeProduct.types";
+import { getPricePermission } from "@/shared/utils/pricePermission.utils";
 @injectable()
 export class StoreProductService extends BaseService<StoreProduct> {
   protected repository: StoreProductRepository;
@@ -19,11 +20,27 @@ export class StoreProductService extends BaseService<StoreProduct> {
     this.repository = repository;
   }
 
+  /** Không có quyền nhập / trả hàng nhập ⇒ không trả giá vốn. */
+  protected async attachMoreDataToEntity(
+    entity: StoreProduct,
+    req?: RequestContext,
+  ): Promise<void> {
+    if (!getPricePermission(req).canCostPrice) delete (entity as any).costPrice;
+  }
+
+  protected async attachMoreDataToEntities(
+    entities: StoreProduct[],
+    req?: RequestContext,
+  ): Promise<void> {
+    for (const entity of entities) await this.attachMoreDataToEntity(entity, req);
+  }
+
   async validateBeforeCreate(
     data: DeepPartial<StoreProduct>,
     _manager: EntityManager,
     req?: RequestContext,
   ): Promise<void> {
+    if (!getPricePermission(req).canCostPrice) data.costPrice = 0;
     data.storeId = data.storeId || req?.storeContext?.storeId;
     if (!data.storeId) throw new Error("store.required");
     delete (data as any).locations;
@@ -35,7 +52,10 @@ export class StoreProductService extends BaseService<StoreProduct> {
     _id: string,
     data: DeepPartial<StoreProduct>,
     _manager: EntityManager,
+    req?: RequestContext,
   ): Promise<void> {
+    // Không có quyền giá vốn: giữ nguyên giá vốn hiện tại.
+    if (!getPricePermission(req).canCostPrice) delete (data as any).costPrice;
     // locations are synchronized separately because TypeORM cannot update a OneToMany
     // relation through Repository.update().
     delete (data as any).locations;
