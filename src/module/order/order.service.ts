@@ -491,6 +491,21 @@ export class OrderService extends BaseService<Order> {
       if (!fundSnapshot) throw new Error("fund.not_found");
       payments.push({ item, fundSnapshot, amount });
     }
+    const hasBankPayment = payments.some(
+      ({ fundSnapshot }) => fundSnapshot.type === FundType.BANK,
+    );
+    const paidAmount = payments.reduce((sum, { amount }) => sum + amount, 0);
+    // Tiền chuyển khoản đã vào quỹ nên không thể coi như trả lại ngay tại quầy.
+    // Dư dưới 1 đồng là do làm tròn, phiếu thu tự cắt về đúng tiền đơn ở dưới.
+    if (
+      isCustomerPayment &&
+      !surplusToDebt &&
+      hasBankPayment &&
+      paidAmount - orderAmount >= 1
+    )
+      throw new BadRequestError(
+        "Thanh toán có chuyển khoản không được vượt quá số tiền của đơn. Hãy ghi nợ phần dư hoặc thêm món vào đơn",
+      );
     if (isCustomerPayment && !surplusToDebt) {
       // Trả lại tiền thừa: phiếu thu chỉ nhận phần đủ, chuyển khoản trước,
       // thiếu mới tính đến tiền mặt.

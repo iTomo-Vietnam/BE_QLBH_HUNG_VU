@@ -13,6 +13,7 @@ import { Fund, FundSnapshot, FundType } from "./Fund";
 import { FundAdjustment } from "./FundAdjustment";
 import { FundTransaction, FundTransactionRefType } from "./FundTransaction";
 import { FundTransfer } from "./FundTransfer";
+import { DeviceToken, DevicePlatform } from "./DeviceToken";
 import { Notification, ActionType, NotificationType } from "./Notification";
 import { OtpToken, OtpPurpose } from "./OtpToken";
 import { Partner, PartnerSnapshot, PartnerType } from "./Partner";
@@ -63,6 +64,7 @@ export const entities = [
   Attribute,
   DebtAdjustment,
   DebtTransaction,
+  DeviceToken,
   File,
   Fund,
   FundAdjustment,
@@ -108,6 +110,8 @@ export {
   DebtAdjustment,
   DebtTransaction,
   DebtRefType,
+  DeviceToken,
+  DevicePlatform,
   File,
   EntityType,
   FileCategory,

@@ -16,6 +16,7 @@ import logger from "@/shared/utils/logger";
 import { NOTIFICATION_TYPES } from "./notification.types";
 import { Module } from "@/shared/middleware/permission.middleware";
 import { EntityManager } from "typeorm";
+import { PushService } from "./push.service";
 
 @injectable()
 export class NotificationService extends BaseService<Notification> {
@@ -28,6 +29,8 @@ export class NotificationService extends BaseService<Notification> {
   constructor(
     @inject(NOTIFICATION_TYPES.NotificationRepository)
     repository: NotificationRepository,
+    @inject(NOTIFICATION_TYPES.PushService)
+    private readonly pushService: PushService,
   ) {
     super();
     this.repository = repository;
@@ -112,14 +115,15 @@ export class NotificationService extends BaseService<Notification> {
       const repo = this.repository.getRepository(manager);
 
       // Tạo 1 notification cho mỗi user
-      const entities = userIds.map((userId) =>
-        repo.create({
-          ...notificationData,
-          userId,
-          isRead: false,
-        } as any),
+      const entities = userIds.map(
+        (userId) =>
+          repo.create({
+            ...notificationData,
+            userId,
+            isRead: false,
+          } as any) as unknown as Notification,
       );
-      await repo.save(entities as any);
+      await repo.save(entities);
 
       // Gửi socket real-time
       SocketUtils.sendSocketNotifications(
@@ -127,6 +131,8 @@ export class NotificationService extends BaseService<Notification> {
         "notification",
         notificationData as any,
       );
+      // Không chờ FCM để không làm chậm thao tác của người dùng.
+      void this.pushService.send(entities);
     } catch (error) {
       logger.error("Error creating notification:", error);
     }
