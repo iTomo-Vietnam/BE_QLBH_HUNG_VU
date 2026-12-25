@@ -16,7 +16,7 @@ export class PartnerContactService extends BaseService<PartnerContact> {
   protected repository: PartnerContactRepository;
   protected uniqueFields: (keyof PartnerContact)[] = ["email", "phone"];
   protected uniqueScope: (keyof PartnerContact)[] = ["partnerId"];
-  protected searchableFields = ["name", "phone", "email", "note"];
+  protected searchableFields = ["name", "phone", "email"];
 
   constructor(
     @inject(PARTNER_CONTACT_TYPES.PartnerContactRepository)

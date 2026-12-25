@@ -3,6 +3,7 @@ export const EXCEL_TYPES = {
   ExcelController: Symbol.for("ExcelController"),
   ExcelRouter: Symbol.for("ExcelRouter"),
   ProductExcelTemplate: Symbol.for("ProductExcelTemplate"),
+  ProductExcelImages: Symbol.for("ProductExcelImages"),
   ProductExcelProcessor: Symbol.for("ProductExcelProcessor"),
   PartnerExcelTemplate: Symbol.for("PartnerExcelTemplate"),
   PartnerExcelProcessor: Symbol.for("PartnerExcelProcessor"),
@@ -72,6 +73,8 @@ export interface ExportOptions {
   sheetColumns?: Record<string, ExportColumnConfig[]>;
   filters?: Record<string, any>;
   filename?: string;
+  /** Địa chỉ công khai của server file, dùng tạo link ảnh đầy đủ. */
+  hostUrl?: string;
 }
 
 export interface ExportExcelResult {
@@ -86,6 +89,8 @@ export interface ImportOptions {
   errorHandling: ImportErrorHandling;
   duplicateHandling: ImportDuplicateHandling;
   uniqueFields?: string[];
+  /** Địa chỉ công khai của server file, dùng nhận ra link ảnh của hệ thống. */
+  hostUrl?: string;
 }
 
 export interface ImportError {

@@ -14,7 +14,7 @@ import { roleSeeders } from "@/database/seeders/role";
 export class StoreService extends BaseService<Store> {
   protected repository: StoreRepository;
   protected uniqueFields: (keyof Store)[] = ["code"];
-  protected searchableFields = ["code", "name", "email", "phone"];
+  protected searchableFields = ["code", "name", "phone"];
 
   constructor(
     @inject(STORE_TYPES.StoreRepository) repository: StoreRepository,

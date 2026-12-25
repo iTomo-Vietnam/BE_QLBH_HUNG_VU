@@ -1,7 +1,7 @@
+import { buildSearchPattern, searchCondition } from "@/shared/utils/search.utils";
 import DatabaseConfig from "@/config/database";
 import { injectable } from "inversify";
 import {
-  Brackets,
   EntityManager,
   ObjectLiteral,
   SelectQueryBuilder,
@@ -86,37 +86,16 @@ export class TransactionService {
     keyword: string | undefined,
     fields: string[],
     alias: string,
-    options?: {
-      similarityThreshold?: number;
-    },
   ) {
-    if (!keyword) return;
-
-    const threshold = options?.similarityThreshold ?? 0.7;
+    const pattern = buildSearchPattern(keyword);
+    if (!pattern) return;
 
     qb.andWhere(
-      new Brackets((subQb) => {
-        fields.forEach((field, index) => {
-          const fullField = `${alias}.${field}`;
-
-          const simCond = `similarity(unaccent(CAST(${fullField} AS text)), unaccent(:kw)) > :threshold`;
-          const likeCond = `unaccent(CAST(${fullField} AS text)) ILIKE unaccent(:likeKw)`;
-
-          const condition = `(${simCond} OR ${likeCond})`;
-
-          if (index === 0) {
-            subQb.where(condition);
-          } else {
-            subQb.orWhere(condition);
-          }
-        });
-      }),
+      searchCondition(
+        fields.map((field) => `${alias}.${field}`),
+        ":searchKeyword",
+      ),
+      { searchKeyword: pattern },
     );
-
-    qb.setParameters({
-      kw: keyword,
-      likeKw: `%${keyword}%`,
-      threshold,
-    });
   }
 }

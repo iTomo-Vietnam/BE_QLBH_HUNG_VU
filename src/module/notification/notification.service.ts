@@ -20,6 +20,7 @@ import { EntityManager } from "typeorm";
 @injectable()
 export class NotificationService extends BaseService<Notification> {
   protected repository: NotificationRepository;
+  protected searchableFields = ["title"];
   protected findOptions = {};
   protected relations = NotificationRelations;
   protected selectedFields = NotificationSelectList;

@@ -466,7 +466,37 @@ export class InventoryRecalculateService extends TransactionService {
       if (event.order) orderIds.push(event.order.id);
     }
     await this.syncOrderCosts(orderIds, em);
+    await this.syncStoreCost(productId, storeId, em);
     await this.stockMetadata.updateStockMetadata(productId, em);
+  }
+
+  /**
+   * Giá vốn trên StoreProduct là giá vốn hiện hành nên phải theo mốc mới nhất
+   * của lịch sử giá, kể cả khi mốc đó do nhập/hủy phiếu nhập sinh ra.
+   * Dữ liệu cũ chưa có mốc giá ban đầu thì giữ nguyên, vì khi đó StoreProduct
+   * đang là giá gốc duy nhất để costAt dùng lại.
+   */
+  private async syncStoreCost(
+    productId: string,
+    storeId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    const priceRepository = this.priceRepository.getRepository(manager);
+    const hasBaseCost = await priceRepository.exists({
+      where: { productId, storeId, purchaseLineId: IsNull() } as any,
+    });
+    if (!hasBaseCost) return;
+
+    const latest = await priceRepository.findOne({
+      where: { productId, storeId } as any,
+      order: { occurredAt: "DESC", createdAt: "DESC", id: "DESC" } as any,
+    });
+    if (!latest) return;
+    await this.storeProductRepository
+      .getRepository(manager)
+      .update({ productId, storeId } as any, {
+        costPrice: Number(latest.costPrice) || 0,
+      });
   }
 
   /** Số lượng tồn ngay trước một chứng từ, dùng để kiểm tra không xuất âm. */

@@ -16,6 +16,9 @@ export const OrderSelectList: FindOptionsSelect<Order> = {
   partnerSnapshot: true,
   completerId: true,
   completerSnapshot: true,
+  packerId: true,
+  packerSnapshot: true,
+  packedAt: true,
   cancelerId: true,
   cancelerSnapshot: true,
   shipperId: true,
@@ -64,6 +67,7 @@ export const OrderSelectFull: FindOptionsSelect<Order> = {
   ...OrderSelectList,
   partner: true,
   completer: true,
+  packer: true,
   canceler: true,
   shipper: true,
   refOrder: {
@@ -94,6 +98,8 @@ export const OrderSelectFull: FindOptionsSelect<Order> = {
     discountAmount: true,
     totalCost: true,
     costPriceAtTime: true,
+    isCostPriceChanged: true,
+    costPriceBefore: true,
     product: {
       id: true,
       code: true,
@@ -161,6 +167,7 @@ export const OrderRelationsList: FindOptionsRelations<Order> = {
 export const OrderRelations: FindOptionsRelations<Order> = {
   ...OrderRelationsList,
   completer: true,
+  packer: true,
   canceler: true,
   refOrder: true,
   lines: {
@@ -179,5 +186,6 @@ export const OrderRelationSelectsForList: RelationSelectConfig<Order> = {
 export const OrderRelationSelects: RelationSelectConfig<Order> = {
   ...OrderRelationSelectsForList,
   completer: ["id", "code", "name", "username"],
+  packer: ["id", "code", "name", "username"],
   canceler: ["id", "code", "name", "username"],
 };

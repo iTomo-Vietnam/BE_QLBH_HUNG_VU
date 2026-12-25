@@ -138,6 +138,7 @@ export type ActionKey =
   | "reject"
   | "submit"
   | "complete"
+  | "pack"
   | "archive"
   | "restore"
   | "updateMode"

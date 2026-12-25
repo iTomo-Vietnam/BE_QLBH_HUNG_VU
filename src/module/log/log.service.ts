@@ -9,8 +9,6 @@ export class LogService extends BaseService<OperationLog> {
   protected repository: LogRepository;
   protected searchableFields: string[] = [
     "action",
-    "targetEntity",
-    "endpoint",
     "actorSnapshot.code",
     "actorSnapshot.name",
     "targetSnapshot.code",

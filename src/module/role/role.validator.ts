@@ -4,13 +4,12 @@ import {
   BaseQuerySchema,
   BaseUpdateSchema,
 } from "@/shared/base/BaseValidator";
+import { PERMISSIONS } from "@/shared/middleware/permission.middleware";
 import { EXCEL_MODULES } from "@/shared/types/excel";
 
 const PermissionSchema = z.record(
   z.string(),
-  z.array(
-    z.enum(["create", "read", "update", "delete", "approve", "complete"]),
-  ),
+  z.array(z.enum(PERMISSIONS)),
 );
 
 const ExcelPermissionModulesSchema = z.array(z.enum(EXCEL_MODULES)).default([]);

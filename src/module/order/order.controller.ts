@@ -26,6 +26,16 @@ export class OrderController extends BaseController<Order> {
     this.sendResponse({ res, data });
   });
 
+  getPackers = asyncHandler(async (req, res) => {
+    const data = await this.service.getPackers(this.service.getReqContext(req));
+    this.sendResponse({ res, data });
+  });
+
+  pack = asyncHandler(async (req, res) => {
+    const data = await this.service.pack(req.params.id, this.service.getReqContext(req));
+    this.sendResponse({ res, data });
+  });
+
   cancel = asyncHandler(async (req, res) => {
     const data = await this.service.cancel(req.params.id, this.service.getReqContext(req));
     this.sendResponse({ res, data });

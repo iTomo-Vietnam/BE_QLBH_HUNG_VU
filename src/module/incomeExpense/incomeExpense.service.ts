@@ -1,3 +1,4 @@
+import { buildSearchPattern, searchCondition } from "@/shared/utils/search.utils";
 import { inject, injectable } from "inversify";
 import {
   DeepPartial,
@@ -38,7 +39,7 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
   protected repository: IncomeExpenseRepository;
   protected uniqueFields: (keyof IncomeExpense)[] = ["code"];
   protected uniqueScope: (keyof IncomeExpense)[] = ["storeId"];
-  protected searchableFields = ["code", "description", "payerName"];
+  protected searchableFields = ["code", "payerName", "partnerSnapshot.name"];
   protected timeField: keyof IncomeExpense = "occurredAt";
   constructor(
     @inject(INCOME_EXPENSE_TYPES.Repository)
@@ -62,8 +63,14 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
     const { manager } = this.repository.getRepository();
     const query = manager.getRepository(User).createQueryBuilder("employee")
       .select(["employee.id", "employee.code", "employee.name"])
-      .where("employee.isActive = true")
-      .andWhere("(employee.name ILIKE :keyword OR employee.code ILIKE :keyword)", { keyword: `%${keyword}%` });
+      .where("employee.isActive = true");
+    const pattern = buildSearchPattern(keyword);
+    if (pattern) {
+      query.andWhere(
+        searchCondition(["employee.name", "employee.code"], ":keyword"),
+        { keyword: pattern },
+      );
+    }
     if (storeIds) {
       query.andWhere(`EXISTS (
         SELECT 1 FROM store_users su WHERE su."userId" = employee.id
@@ -271,6 +278,11 @@ export class IncomeExpenseService extends BaseService<IncomeExpense> {
       qb.andWhere("incomeExpense.storeId = :summaryStoreId", {
         summaryStoreId: storeId,
       });
+    if (query.fundType)
+      qb.andWhere(
+        `EXISTS (SELECT 1 FROM funds fund_type WHERE fund_type.id = "incomeExpense"."fundId" AND fund_type.type = :summaryFundType)`,
+        { summaryFundType: query.fundType },
+      );
     if (fundIds.length)
       qb.andWhere("incomeExpense.fundId IN (:...summaryFundIds)", {
         summaryFundIds: fundIds,

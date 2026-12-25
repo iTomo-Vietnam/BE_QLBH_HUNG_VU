@@ -12,6 +12,7 @@ import {
   StoreTransfer,
 } from "@/database/models";
 import { StoreTransferStatus } from "@/database/models/StoreTransfer";
+import { PendingOrderStatuses } from "@/database/models/store/Order";
 import { ORDER_TYPES } from "@/module/order/order.types";
 import { OrderService } from "@/module/order/order.service";
 import { INCOME_EXPENSE_TYPES } from "@/module/incomeExpense/incomeExpense.types";
@@ -189,7 +190,7 @@ async function processStore(store: Store, now: Date): Promise<void> {
   const { order, incomeExpense } = getRepositories();
   const draftWhere = {
     storeId: store.id,
-    status: OrderStatus.DRAFT,
+    status: In(PendingOrderStatuses),
     type: In(orderTypes),
     createdAt: LessThanOrEqual(endInstant),
     deletedAt: IsNull(),

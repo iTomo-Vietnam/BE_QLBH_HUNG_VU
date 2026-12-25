@@ -23,7 +23,7 @@ import { TRANSFER_NOTE_TYPES } from "./transferNote.types";
 @injectable()
 export class TransferNoteService extends BaseService<TransferNote> {
   protected repository: TransferNoteRepository;
-  protected searchableFields = ["referenceCode", "note", "invalidReason"];
+  protected searchableFields = ["referenceCode"];
   protected timeField: keyof TransferNote = "occurredAt";
 
   constructor(

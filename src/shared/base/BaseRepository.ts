@@ -1,3 +1,4 @@
+import { buildSearchPattern, searchCondition } from "@/shared/utils/search.utils";
 import {
   Repository,
   EntityTarget,
@@ -126,25 +127,6 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     options: IFindPaginationOptions<T>,
   ): Promise<void> {
     // mặc định không làm gì — repo con override khi cần join/group/select thêm
-  }
-
-  private isTextLikeColumnType(columnType: unknown): boolean {
-    const normalizedType =
-      typeof columnType === "string"
-        ? columnType.toLowerCase()
-        : typeof columnType === "function"
-          ? columnType.name.toLowerCase()
-          : String(columnType).toLowerCase();
-
-    return [
-      "string",
-      "text",
-      "varchar",
-      "char",
-      "character",
-      "character varying",
-      "citext",
-    ].includes(normalizedType);
   }
 
   /**
@@ -541,7 +523,8 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
         : this.selectedFieldsForList || this.selectedFields);
     this.applySelectTree(qb, selectedFields, "entity");
 
-    if (options.keyword) {
+    const searchPattern = buildSearchPattern(options.keyword);
+    if (searchPattern) {
       let textSearchableFields: string[] = [];
 
       const resolveFieldAlias = (field: string): string | null => {
@@ -603,18 +586,26 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
           .map((f) => resolveFieldAlias(String(f)))
           .filter(Boolean) as string[];
       } else {
-        const autoDetectedFields = repository.metadata.columns
-          .filter((column) => this.isTextLikeColumnType(column.type))
-          .map((column) => `entity.${column.propertyName}`);
+        // Service chưa khai báo searchableFields: chỉ tìm theo mã/tên của chính
+        // entity, hoặc của quan hệ khi entity không có hai trường này.
+        textSearchableFields = ["code", "name"]
+          .filter((field) =>
+            repository.metadata.findColumnWithPropertyName(field),
+          )
+          .map((field) => `entity.${field}`);
 
-        textSearchableFields.push(...autoDetectedFields);
-
-        // Thêm field từ relations (name, code)
-        const allRelations = { ...this.relations, ...options.relations };
-        if (allRelations) {
-          Object.keys(allRelations).forEach((relationKey) => {
-            ["name", "code"].forEach((col) => {
-              const resolved = resolveFieldAlias(`${relationKey}.${col}`);
+        if (!textSearchableFields.length) {
+          Object.keys(allRelations || {}).forEach((relationKey) => {
+            const relation =
+              repository.metadata.findRelationWithPropertyPath(relationKey);
+            ["code", "name"].forEach((column) => {
+              if (
+                !relation?.inverseEntityMetadata.findColumnWithPropertyName(
+                  column,
+                )
+              )
+                return;
+              const resolved = resolveFieldAlias(`${relationKey}.${column}`);
               if (resolved) textSearchableFields.push(resolved);
             });
           });
@@ -623,24 +614,9 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
 
       // ===== 2. Apply WHERE search =====
       if (textSearchableFields.length > 0) {
-        qb.andWhere(
-          new Brackets((qb1) => {
-            textSearchableFields.forEach((field, idx) => {
-              const fieldExpression = `CAST(${field} AS TEXT)`;
-
-              const condition = `
-                      unaccent(LOWER(${fieldExpression}))
-                      ILIKE unaccent(LOWER(:keyword))
-                    `;
-
-              if (idx === 0) {
-                qb1.where(condition, { keyword: `%${options.keyword}%` });
-              } else {
-                qb1.orWhere(condition);
-              }
-            });
-          }),
-        );
+        qb.andWhere(searchCondition(textSearchableFields, ":keyword"), {
+          keyword: searchPattern,
+        });
       }
     }
 

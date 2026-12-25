@@ -6,6 +6,7 @@ import {
   BaseUpdateSchema,
   DateTransform,
 } from "@/shared/base/BaseValidator";
+import { FundType } from "@/database/models/Fund";
 import { TransferNoteStatus } from "@/database/models/TransferNote";
 
 const TransferNoteFields = {
@@ -31,5 +32,6 @@ export const UpdateTransferNoteSchema = BaseUpdateSchema.extend({
 export const TransferNoteQuerySchema = BaseQuerySchema.extend({
   status: z.enum(TransferNoteStatus).optional(),
   fundId: z.uuid().optional(),
+  fundType: z.enum(FundType).optional(),
 });
 export const TransferNoteParamsSchema = BaseParamsSchema;

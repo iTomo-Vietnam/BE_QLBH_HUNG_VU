@@ -20,10 +20,7 @@ export class InventoryAdjustmentService extends BaseService<InventoryAdjustment>
   protected uniqueFields: (keyof InventoryAdjustment)[] = ["code"];
   protected uniqueScope: (keyof InventoryAdjustment)[] = ["storeId"];
   protected timeField: keyof InventoryAdjustment = "occurredAt";
-  protected searchableFields: (keyof InventoryAdjustment)[] = [
-    "code",
-    "reason",
-  ];
+  protected searchableFields: (keyof InventoryAdjustment)[] = ["code"];
   constructor(
     @inject(INVENTORY_ADJUSTMENT_TYPES.Repository)
     repository: InventoryAdjustmentRepository,

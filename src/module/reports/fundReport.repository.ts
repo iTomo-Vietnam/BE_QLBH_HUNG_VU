@@ -1,3 +1,4 @@
+import { buildSearchPattern, searchCondition } from "@/shared/utils/search.utils";
 import { injectable } from "inversify";
 import DatabaseConfig from "@/config/database";
 import { fundLedger } from "@/module/fundTransaction/fundLedger";
@@ -10,7 +11,7 @@ export class FundReportRepository {
       SELECT id, code, name FROM funds WHERE "deletedAt" IS NULL
         AND ($3::uuid[] IS NULL OR "storeId" = ANY($3::uuid[]) OR ("storeId" IS NULL AND cardinality($3::uuid[]) > 0))
         AND ($4::uuid IS NULL OR id = $4::uuid)
-        AND (code ILIKE $5 OR name ILIKE $5)
+        AND ($5::text IS NULL OR ${searchCondition(["code", "name"], "$5::text")})
     ), ${fundLedger}, scoped_ledger AS (
       SELECT l.* FROM ledger l
       LEFT JOIN income_expenses ie ON ie.id = l."refId" AND l."refType" IN ('income', 'expense')
@@ -37,7 +38,7 @@ export class FundReportRepository {
       COALESCE(SUM("openingAmount"),0)::float AS "openingAmount", COALESCE(SUM("inAmount"),0)::float AS "inAmount",
       COALESCE(SUM("outAmount"),0)::float AS "outAmount", COALESCE(SUM("closingAmount"),0)::float AS "closingAmount"
       FROM balances`, [query.endAt ?? new Date(), query.startAt ?? new Date(0), reportStores(query, allowed) ?? null,
-        fundId ?? null, `%${query.keyword ?? ""}%`, query.size, (query.page-1)*query.size]);
+        fundId ?? null, buildSearchPattern(query.keyword), query.size, (query.page-1)*query.size]);
     const {data, total, ...summary} = result;
     return { success: true, statusCode: 200, message: "OK", data, summary,
       pagination: { currentPage: query.page, size: query.size, totalRecords: total, totalPages: Math.ceil(total/query.size) } };

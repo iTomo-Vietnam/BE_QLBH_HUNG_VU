@@ -1,101 +1,36 @@
-import { ILike, Raw } from "typeorm";
+/**
+ * Tìm kiếm theo từ khóa dùng chung cho BaseRepository và các báo cáo.
+ *
+ * - Tách từ khóa thành các từ theo khoảng trắng, dấu phẩy, hai chấm, chấm phẩy
+ *   và dấu gạch ngang đứng riêng ("ra-di-o" là 1 từ, "ra - di - o" là 3 từ).
+ * - Một trường khớp khi chứa đủ mọi từ, theo đúng thứ tự đã nhập, không phân
+ *   biệt hoa thường và dấu tiếng Việt.
+ *   VD "Ty bo 47cm" khớp "Ty chống ca bô 47cm", còn "bo ty" thì không.
+ */
+export const splitSearchWords = (keyword?: string | null): string[] =>
+  String(keyword ?? "")
+    .normalize("NFC")
+    .split(/[\s,:;]+/)
+    .map((word) => word.replace(/^[-–—]+|[-–—]+$/g, ""))
+    .filter(Boolean);
 
-export class SearchUtils {
-  /**
-   * Tìm kiếm thông minh với pg_trgm và unaccent
-   * @param field - Tên field
-   * @param keyword - Từ khóa
-   * @param threshold - Ngưỡng similarity (0-1)
-   */
- 
-  static createSmartSearch(
-    field: string,
-    keyword: string,
-    threshold: number = 0.3,
-    suffix: string = ""
-  ) {
-    const exactParam = `exactKeyword${suffix}`;
-    const fuzzyParam = `fuzzyKeyword${suffix}`;
-    const similarityParam = `similarityKeyword${suffix}`;
-    const thresholdParam = `threshold${suffix}`;
+/** "Ty bo 47cm" → "%Ty%bo%47cm%"; null khi từ khóa không có từ nào. */
+export const buildSearchPattern = (keyword?: string | null): string | null => {
+  const words = splitSearchWords(keyword).map((word) =>
+    word.replace(/[\\%_]/g, "\\$&"),
+  );
+  return words.length ? `%${words.join("%")}%` : null;
+};
 
-    return {
-      [field]: Raw(
-        (alias) => `
-        (
-          unaccent(${alias}) ILIKE unaccent(:${exactParam}) OR 
-          unaccent(${alias}) % unaccent(:${fuzzyParam}) OR
-          similarity(unaccent(${alias}), unaccent(:${similarityParam})) > :${thresholdParam}
-        )
-      `,
-        {
-          [exactParam]: `%${keyword}%`,
-          [fuzzyParam]: keyword,
-          [similarityParam]: keyword,
-          [thresholdParam]: threshold,
-        }
-      ),
-    };
-  }
-
-  /**
-   * Tìm kiếm với sắp xếp theo độ liên quan - Improved version
-   */
-  static createRelevanceSearch(field: string, keyword: string) {
-    const trimmedKeyword = keyword.trim();
-    if (!trimmedKeyword) {
-      return {};
-    }
-
-    return {
-      [field]: Raw(
-        (alias) => `
-      CASE
-        WHEN unaccent("${alias}"::text) ILIKE unaccent(:exactMatch) THEN 1.0
-        WHEN unaccent("${alias}"::text) ILIKE unaccent(:startsWithMatch) THEN 0.9
-        WHEN unaccent("${alias}"::text) ILIKE unaccent(:containsMatch) THEN 0.8
-        ELSE similarity(unaccent("${alias}"::text), unaccent(:similarityMatch))
-      END > 0.3
-    `,
-        {
-          exactMatch: trimmedKeyword,
-          startsWithMatch: `${trimmedKeyword}%`,
-          containsMatch: `%${trimmedKeyword}%`,
-          similarityMatch: trimmedKeyword,
-        }
-      ),
-    };
-  }
-
-  /**
-   * normal search
-   * @param field - Tên field
-   * @param keyword - Từ khóa
-   */
-  static createNormalSearch(field: string, keyword: string) {
-    const trimmedKeyword = keyword.trim();
-    if (!trimmedKeyword) {
-      return {};
-    }
-
-    return {
-      [field]: ILike(`%${trimmedKeyword}%`),
-    };
-  }
-
-  /**
-   * Simple fallback search when pg_trgm is not available
-   */
-  static createSimpleSearch(field: string, keyword: string) {
-    const trimmedKeyword = keyword.trim();
-    if (!trimmedKeyword) {
-      return {};
-    }
-
-    return {
-      [field]: Raw((alias) => `LOWER(${alias}) LIKE LOWER(:keyword)`, {
-        keyword: `%${trimmedKeyword}%`,
-      }),
-    };
-  }
-}
+/**
+ * Điều kiện SQL so khớp một hoặc nhiều trường với pattern của buildSearchPattern.
+ * @param fields Biểu thức cột do server khai báo, không nhận từ client
+ * @param param Placeholder chứa pattern, VD ":keyword" hoặc "$5"
+ */
+export const searchCondition = (fields: string[], param: string): string =>
+  `(${fields
+    .map(
+      (field) =>
+        `unaccent(LOWER(CAST(${field} AS TEXT))) LIKE unaccent(LOWER(${param}))`,
+    )
+    .join(" OR ")})`;

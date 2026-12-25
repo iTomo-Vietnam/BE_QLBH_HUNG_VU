@@ -1,3 +1,4 @@
+import { buildSearchPattern, searchCondition } from "@/shared/utils/search.utils";
 import { inject, injectable } from "inversify";
 import { reportStores } from "@/module/reports/reports.validator";
 import { In, IsNull, LessThanOrEqual } from "typeorm";
@@ -42,7 +43,7 @@ export class InventoryService extends TransactionService {
     const metrics = ["openingQuantity", "openingAmount", "inQuantity", "inAmount", "outQuantity", "outAmount", "closingQuantity", "closingAmount"] as const;
     const field = [...metrics, "name", "code"].find(key => key === params.sortBy) ?? "name";
     const direction = params.sortOrder === "DESC" ? "DESC" : "ASC";
-    const values: unknown[] = [startAt, endAt, storeIds ?? null, params.productIds ?? null, `%${params.keyword || ""}%`];
+    const values: unknown[] = [startAt, endAt, storeIds ?? null, params.productIds ?? null, buildSearchPattern(params.keyword)];
     const conditions: string[] = [];
     for (const key of metrics) {
       for (const [suffix, operator] of [["Gte", ">="], ["Lte", "<="], ["Gt", ">"], ["Lt", "<"], ["Eq", "="]]) {
@@ -74,7 +75,7 @@ export class InventoryService extends TransactionService {
            COALESCE(SUM(amt) FILTER (WHERE m."occurredAt" >= $1 AND sign = -1),0)::float AS "outAmount",
            SUM(sign * qty)::float AS "closingQuantity", SUM(sign * amt)::float AS "closingAmount"
          FROM movements m JOIN products p ON p.id = m."productId" LEFT JOIN attributes u ON u.id = p."baseUnitId"
-         WHERE p."deletedAt" IS NULL AND (p.code ILIKE $5 OR p.name ILIKE $5) GROUP BY p.id, u.name
+         WHERE p."deletedAt" IS NULL AND ($5::text IS NULL OR ${searchCondition(["p.code", "p.name"], "$5::text")}) GROUP BY p.id, u.name
        ), filtered AS (SELECT * FROM stock ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}),
        page_rows AS (SELECT * FROM filtered ORDER BY "${field}" ${direction}, id LIMIT $${values.length+1} OFFSET $${values.length+2})
        SELECT COALESCE((SELECT json_agg(r ORDER BY "${field}" ${direction}, id) FROM page_rows r), '[]'::json) AS data,

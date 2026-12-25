@@ -65,6 +65,7 @@ export class ExcelService {
         options.filters || {},
         options.extraUnitColumns || [],
         options.businessStoreColumns || [],
+        options.hostUrl,
       );
     } else if (options.entityType === ExcelEntityType.CUSTOMER) {
       workbook = await this.customerTemplate.exportData(
