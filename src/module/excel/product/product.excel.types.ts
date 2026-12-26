@@ -9,6 +9,8 @@ export const PRODUCT_SHEET_NAMES = {
 
 export const PRODUCT_GROUP_PATH_SEPARATOR = ">>";
 
+export const PRODUCT_IMAGE_LINKS_HEADER = "Link ảnh";
+
 export const PRODUCT_COLUMNS: ExportColumnConfig[] = [
   { field: "code", header: "Mã hàng hóa (*)", width: 20, required: true },
   { field: "name", header: "Tên hàng hóa (*)", width: 30, required: true },
@@ -38,6 +40,7 @@ export const PRODUCT_COLUMNS: ExportColumnConfig[] = [
   },
   { field: "description", header: "Mô tả", width: 35 },
   { field: "note", header: "Ghi chú", width: 30 },
+  { field: "imageLinks", header: PRODUCT_IMAGE_LINKS_HEADER, width: 60 },
 ];
 
 export const PRODUCT_EXTRA_UNIT_COLUMNS: ExportColumnConfig[] = [
@@ -116,6 +119,7 @@ export interface RawProductRow {
   weightUnit?: string;
   description?: string;
   note?: string;
+  imageLinks: string[];
 }
 
 export interface RawExtraUnitRow {

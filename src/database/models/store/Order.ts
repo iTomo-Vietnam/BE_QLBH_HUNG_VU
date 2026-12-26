@@ -24,10 +24,17 @@ export const ReturnOrderTypes = [
 ];
 
 export enum OrderStatus {
-  DRAFT = "draft", // Vừa tạo, chưa hoàn thành
+  PENDING_PACKING = "pending_packing", // Đơn bán chờ soạn hàng
+  DRAFT = "draft", // Chưa hoàn thành (đơn bán: đã soạn, chờ thanh toán)
   COMPLETED = "completed", // Đã hoàn thành nhập/xuất kho
   CANCELED = "canceled", // Đã hủy
 }
+
+/** Các trạng thái chưa hoàn thành: chưa ghi nhận kho, công nợ và quỹ. */
+export const PendingOrderStatuses = [
+  OrderStatus.PENDING_PACKING,
+  OrderStatus.DRAFT,
+];
 
 export interface OrderSnapshot {
   id: string;
@@ -75,6 +82,17 @@ export class Order extends StoreEntity {
   @JoinColumn({ name: "completerId" })
   completer: User | null;
 
+  // ===== Người soạn hàng: gắn tạm khi lên đơn, ghi đè khi soạn thực tế =====
+  @Column({ type: "uuid", nullable: true, default: null })
+  packerId: string | null;
+  @Column({ type: "jsonb", nullable: true, default: null })
+  packerSnapshot: UserSnapshot | null;
+  @ManyToOne(() => User, { onDelete: "SET NULL" })
+  @JoinColumn({ name: "packerId" })
+  packer: User | null;
+  @Column({ type: "timestamptz", nullable: true, default: null })
+  packedAt: Date | null; // thời điểm soạn xong, null khi chưa soạn
+
   // TODO ===== Người hủy đơn hàng (có thể khác creator) =====
   @Column({ type: "uuid", nullable: true, default: null })
   cancelerId: string | null;
@@ -89,6 +107,10 @@ export class Order extends StoreEntity {
   discountType: RateType;
   @Column(BaseNullableNumericColumnOptions)
   discountValue: number | null;
+
+  // Chế độ VAT của hàng bán (hoặc hàng hoàn theo hóa đơn gốc).
+  @Column({ type: "varchar", default: "order" })
+  vatMode: "order" | "line";
 
   // TODO ===== Tax =====
   @Column({ type: "enum", enum: RateType, default: RateType.AMOUNT })

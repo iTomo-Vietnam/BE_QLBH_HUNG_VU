@@ -10,10 +10,14 @@ import { AuthUtils } from "@/shared/utils/auth.utils";
 import { StoreUser } from "@/database/models/store/StoreUser";
 import { StoreUserRepository } from "@/module/storeUser/storeUser.repository";
 import { STORE_USER_TYPES } from "@/module/storeUser/storeUser.types";
+import { invalidateUserStoreAccess } from "@/shared/utils/store-access.utils";
+import { Role } from "@/database/models/store/Role";
+import { BadRequestError } from "@/shared/types/errors";
 
 @injectable()
 export class UserService extends BaseService<User> {
   protected repository: UserRepository;
+  protected searchableFields = ["code", "name", "username", "phone"];
   protected uniqueFields: (keyof User)[] = ["username"];
   constructor(
     @inject(USER_TYPES.Repository) repository: UserRepository,
@@ -25,8 +29,8 @@ export class UserService extends BaseService<User> {
   }
   async validateBeforeCreate(
     data: DeepPartial<User>,
-    _manager: EntityManager,
-    _req?: RequestContext,
+    manager: EntityManager,
+    req?: RequestContext,
   ): Promise<void> {
     data.password = await AuthUtils.hashPassword(data.password || "123456");
   }
@@ -45,13 +49,14 @@ export class UserService extends BaseService<User> {
     userId: string,
     storeUsers: DeepPartial<StoreUser>[],
     manager: EntityManager,
+    req?: RequestContext,
   ): Promise<void> {
     const repository = this.storeUserRepository.getRepository(manager);
     const existing = await repository.find({ where: { userId } as any });
     const storeIds = new Set<string>();
 
     for (const storeUser of storeUsers) {
-      if (!storeUser.storeId) throw new Error("store.required");
+      if (!storeUser.storeId) throw new BadRequestError("Cửa hàng là bắt buộc");
       storeIds.add(storeUser.storeId);
     }
 
@@ -59,13 +64,29 @@ export class UserService extends BaseService<User> {
       existing.map((storeUser) => [storeUser.storeId, storeUser]),
     );
 
-    for (const storeId of storeIds) {
-      if (existingByStoreId.has(storeId)) continue;
-      await repository.save(repository.create({ userId, storeId }));
+    for (const storeUser of storeUsers) {
+      const current = existingByStoreId.get(storeUser.storeId!);
+      if (current) {
+        await repository.update(current.id, {
+          roleId: storeUser.roleId ?? null,
+        });
+      } else {
+        await repository.save(
+          repository.create({
+            userId,
+            storeId: storeUser.storeId,
+            roleId: storeUser.roleId ?? null,
+          }),
+        );
+      }
     }
 
     for (const storeUser of existing) {
-      if (!storeIds.has(storeUser.storeId)) await repository.delete(storeUser.id);
+      if (
+        !storeIds.has(storeUser.storeId) &&
+        storeUser.storeId === req?.storeContext?.storeId
+      )
+        await repository.delete(storeUser.id);
     }
   }
 
@@ -82,15 +103,16 @@ export class UserService extends BaseService<User> {
     };
     const storeUsers = payload.storeUsers;
 
-    // Relations are read-only in the user update payload. roleId is the
-    // scalar column that BaseService should update; storeUsers are synced
-    // separately through StoreUserRepository below.
+    // Store roles are synced separately through StoreUserRepository below.
     delete payload.storeUsers;
     delete payload.role;
     delete payload.notifications;
 
     // The FE sends a masked password when it is unchanged.
-    if (typeof payload.password === "string" && /^\*+$/.test(payload.password)) {
+    if (
+      typeof payload.password === "string" &&
+      /^\*+$/.test(payload.password)
+    ) {
       delete payload.password;
     }
 
@@ -98,7 +120,8 @@ export class UserService extends BaseService<User> {
       const updated = await super.update(id, payload, em, req);
       if (!updated || !Array.isArray(storeUsers)) return updated;
 
-      await this.syncStoreUsers(id, storeUsers, em);
+      await this.syncStoreUsers(id, storeUsers, em, req);
+      await invalidateUserStoreAccess(id);
       return this.repository.findById(id, em);
     };
 
@@ -109,5 +132,11 @@ export class UserService extends BaseService<User> {
     data: User,
     manager: EntityManager,
     req?: RequestContext,
-  ): Promise<void> {}
+  ): Promise<void> {
+    await invalidateUserStoreAccess(data.id);
+  }
+
+  async actionAfterDelete(data: User): Promise<void> {
+    await invalidateUserStoreAccess(data.id);
+  }
 }

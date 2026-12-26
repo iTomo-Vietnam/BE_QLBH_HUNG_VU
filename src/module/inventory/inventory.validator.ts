@@ -1,9 +1,10 @@
+import { BaseQuerySchema } from "@/shared/base/BaseValidator";
 import { z } from "zod";
 import { InventoryRefType } from "@/database/models/store/InventoryTransaction";
 
 const date = z.coerce.date().optional();
 const ids = z.array(z.uuid()).optional();
-export const GetStockReportQuerySchema = z.object({
+export const GetStockReportQuerySchema = BaseQuerySchema.extend({
   startAt: date,
   endAt: date,
   page: z.coerce.number().int().positive().optional(),
@@ -19,6 +20,7 @@ export const GetTransactionDetailsQuerySchema = z.object({
   endAt: date,
   productId: z.uuid(),
   storeId: z.uuid().optional(),
+  storeIds: ids,
   refType: z.enum(InventoryRefType).optional(),
   page: z.coerce.number().int().positive().optional(),
   size: z.coerce.number().int().positive().optional(),

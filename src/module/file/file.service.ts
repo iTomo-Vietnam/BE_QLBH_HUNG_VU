@@ -25,7 +25,7 @@ import { deleteFromS3 } from "@/shared/utils/s3Helper";
 @injectable()
 export class FileService extends BaseService<File> {
   protected repository: FileRepository;
-  protected searchableFields = ["originalName", "path", "url"];
+  protected searchableFields = ["originalName"];
 
   constructor(
     @inject(FILE_TYPES.FileRepository) private fileRepository: FileRepository,

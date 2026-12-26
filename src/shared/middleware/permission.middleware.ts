@@ -5,7 +5,9 @@ import { JwtPayload } from "../types/interfaces";
 
 /** Permission keys are deliberately limited to the current model/module set. */
 export const MODULES = [
-  "report", // Báo cáo
+  "dashboard", // Tổng quan
+  "analysis", // Phân tích
+  "reports", // Báo cáo chi tiết
   "debtReport", // Báo cáo công nợ
   "inventoryReport", // Báo cáo tồn kho
   "fundReport", // Báo cáo số dư quỹ
@@ -24,6 +26,8 @@ export const MODULES = [
 
   // Tài chính & kế toán
   "incomeExpense", // Thu chi
+  "transferNote", // Ghi chú chuyển khoản
+  "dailyReport", // Báo cáo hằng ngày
   "fund", // Quỹ
   "fundAdjustment", // Điều chỉnh số dư quỹ
   "fundTransfer", // Chuyển quỹ
@@ -53,12 +57,15 @@ export const PERMISSIONS = [
   "delete",
   "approve",
   "complete",
+  "pack", // Soạn hàng
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 export type PermissionStructure = { [key in Module]?: Permission[] };
 
 export const ReadOnlyModules: Module[] = [
-  "report",
+  "dashboard",
+  "analysis",
+  "reports",
   "debtReport",
   "inventoryReport",
   "fundReport",
@@ -72,7 +79,10 @@ export const CompleteModules: Module[] = [
   "purchase",
   "purchaseReturn",
   "storeTransfer",
+  "incomeExpense",
 ];
+/** Module có bước soạn hàng trước khi thanh toán. */
+export const PackModules: Module[] = ["sale"];
 export const readPermissionFallbackMap: Partial<Record<Module, Module[]>> = {
   product: [
     "sale",
@@ -102,12 +112,40 @@ export const checkPermission = (
   module: Module,
   permission: Permission,
 ): boolean => {
-  const permissions = ((req as any).permissions || {}) as PermissionStructure;
-  return (
-    permissions[module]?.includes(permission) ||
-    (permission === "read" && checkPermissionFallback(permissions, module)) ||
-    false
-  );
+  const storeId = req.storeContext?.storeId;
+  const permissions = storeId
+    ? req.storePermissions?.[storeId]?.permissions || {}
+    : (((req as any).permissions || {}) as PermissionStructure);
+  const hasPermission = (value: PermissionStructure) =>
+    Boolean(
+      value[module]?.includes(permission) ||
+      (permission === "read" && checkPermissionFallback(value, module)),
+    );
+
+  if (hasPermission(permissions)) return true;
+  if (!storeId && req.storePermissions) {
+    return Object.values(req.storePermissions).some((scope) =>
+      hasPermission(scope.permissions),
+    );
+  }
+  return false;
+};
+
+export const getAvailableStoreIds = (
+  req: Request,
+  module: Module,
+  permission: Permission = "read",
+): string[] => {
+  if (AuthUtils.isAdmin((req as any).user)) return [];
+  return Object.values(req.storePermissions || {})
+    .filter((scope) =>
+      Boolean(
+        scope.permissions[module]?.includes(permission) ||
+        (permission === "read" &&
+          checkPermissionFallback(scope.permissions, module)),
+      ),
+    )
+    .map((scope) => scope.storeId);
 };
 
 export const permissionMiddleware =
@@ -115,12 +153,20 @@ export const permissionMiddleware =
   (req: Request, _res: Response, next: NextFunction): void => {
     try {
       const jwtUser = (req as any).user as JwtPayload | undefined;
-      if (!jwtUser?.userId)
-        throw new UnauthorizedError("Authentication required");
-      if (AuthUtils.isAdmin(jwtUser)) return next();
+      if (!jwtUser?.userId) throw new UnauthorizedError("Yêu cầu đăng nhập");
+      const isAdmin = AuthUtils.isAdmin(jwtUser);
       const resolved = typeof module === "function" ? module(req) : module;
-      if (!checkPermission(req, resolved, permission))
-        throw new ForbiddenError("Insufficient permissions");
+      const allowed = isAdmin
+        ? true
+        : permission === "read"
+          ? getAvailableStoreIds(req, resolved, permission).length > 0
+          : checkPermission(req, resolved, permission);
+      if (!allowed)
+        throw new ForbiddenError("Bạn không có quyền thực hiện thao tác này");
+      req.permissionModule = resolved;
+      if (permission === "read" && !isAdmin) {
+        req.availableStoreIds = getAvailableStoreIds(req, resolved, permission);
+      }
       next();
     } catch (error) {
       next(error);
@@ -141,6 +187,7 @@ export function createPermissions(
       : ["create", "read", "update", "delete"];
     if (ApprovalModules.includes(module)) permissions[module]!.push("approve");
     if (CompleteModules.includes(module)) permissions[module]!.push("complete");
+    if (PackModules.includes(module)) permissions[module]!.push("pack");
   }
   return permissions;
 }

@@ -1,73 +1,15 @@
 import { inject, injectable } from "inversify";
-import { DeepPartial, EntityManager, IsNull } from "typeorm";
+import { DeepPartial, EntityManager } from "typeorm";
 import { Fund, FundType } from "@/database/models/Fund";
 import { FundAdjustment } from "@/database/models/FundAdjustment";
 import { BaseService } from "@/shared/base/BaseService";
-import { BadRequestError, NotFoundError } from "@/shared/types/errors";
+import { BadRequestError } from "@/shared/types/errors";
 import { ActionMap, RequestContext } from "@/shared/types/interfaces";
 import { generateCode } from "@/shared/utils/code.utils";
 import { FundRepository } from "./fund.repository";
 import { FUND_TYPES } from "./fund.types";
 import { FUND_TRANSACTION_TYPES } from "../fundTransaction/fundTransaction.types";
 import { FundTransactionService } from "../fundTransaction/fundTransaction.service";
-
-/**
- * Bổ sung quỹ tiền mặt mặc định cho một cửa hàng.
- *
- * Hàm này dùng được cả trong service tạo cửa hàng và seeder để backfill các
- * cửa hàng cũ. Nếu cửa hàng đã có quỹ tiền mặt thì giữ lại quỹ hiện có và chỉ
- * đặt nó làm mặc định khi chưa có quỹ mặc định nào.
- */
-export async function ensureDefaultCashFund(
-  storeId: string,
-  storeCode: string,
-  manager: EntityManager,
-): Promise<Fund> {
-  const repository = manager.getRepository(Fund);
-  const cashFunds = await repository.find({
-    where: {
-      storeId,
-      type: FundType.CASH,
-      deletedAt: IsNull(),
-    } as any,
-    order: { isDefault: "DESC", createdAt: "ASC" },
-  });
-
-  const existing = cashFunds[0];
-  if (existing) {
-    if (!existing.isDefault) {
-      await repository.update(existing.id, { isDefault: true });
-      existing.isDefault = true;
-    }
-    return existing;
-  }
-
-  const normalizedStoreCode = storeCode
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, "")
-    .slice(0, 21);
-  const preferredCode = normalizedStoreCode
-    ? `TM-${normalizedStoreCode}`
-    : await generateCode("fund", storeId);
-  const codeConflict = await repository.findOne({
-    where: { code: preferredCode, storeId, deletedAt: IsNull() } as any,
-  });
-  const code = codeConflict
-    ? await generateCode("fund", storeId)
-    : preferredCode;
-
-  return repository.save(
-    repository.create({
-      code,
-      name: "Tiền mặt",
-      type: FundType.CASH,
-      storeId,
-      isDefault: true,
-      isActive: true,
-    }),
-  );
-}
 
 @injectable()
 export class FundService extends BaseService<Fund> {
@@ -94,13 +36,14 @@ export class FundService extends BaseService<Fund> {
     }
 
     const hasStoreId = Object.prototype.hasOwnProperty.call(data, "storeId");
-    if (!hasStoreId) {
-      data.storeId = req?.storeContext?.storeId ?? null;
-    }
+    if (!hasStoreId) data.storeId = req?.storeContext?.storeId ?? null;
 
-    // Quỹ tiền mặt luôn thuộc một cửa hàng; quỹ ngân hàng có thể dùng toàn hệ thống.
-    if (data.type === FundType.CASH && !data.storeId) {
-      throw new BadRequestError("fund.cash.store.required");
+    // Tiền mặt luôn là tài khoản công ty; chỉ tài khoản ngân hàng mới có thể
+    // được đánh dấu là tài khoản cá nhân.
+    if (data.type === FundType.CASH) data.isPersonal = false;
+    else data.isPersonal = Boolean(data.isPersonal);
+    if (data.isPersonal && !data.storeId) {
+      throw new BadRequestError("Tài khoản cá nhân phải thuộc một cửa hàng");
     }
 
     // initialBalance chỉ dùng ở bước tạo mới; actionAfterCreate sẽ ghi nhận
@@ -109,22 +52,15 @@ export class FundService extends BaseService<Fund> {
     // isDefault chỉ được thiết lập bởi seed/backfill cho quỹ tiền mặt mặc định.
     // Không cho phép API tạo mới tự gán hoặc thay đổi trạng thái này.
     delete data.isDefault;
-
-    if (!data.code) {
-      data.code = await generateCode("fund", data.storeId ?? undefined);
-    }
-
   }
 
   async validateBeforeUpdate(
     id: string,
     data: DeepPartial<Fund>,
     manager: EntityManager,
+    req?: RequestContext,
   ): Promise<void> {
-    const existing = await manager.getRepository(Fund).findOne({
-      where: { id, deletedAt: IsNull() } as any,
-    });
-    if (!existing) throw new NotFoundError("fund.not_found", "id");
+    const existing = await this.getById(id, req, manager);
     if (existing.isDefault) {
       throw new BadRequestError("fund.default.immutable");
     }
@@ -138,9 +74,21 @@ export class FundService extends BaseService<Fund> {
     const nextType = data.type ?? existing.type;
     const hasStoreId = Object.prototype.hasOwnProperty.call(data, "storeId");
     const nextStoreId = hasStoreId ? data.storeId : existing.storeId;
+    const nextIsPersonal = data.isPersonal ?? existing.isPersonal;
 
-    if (nextType === FundType.CASH && !nextStoreId) {
-      throw new BadRequestError("fund.cash.store.required");
+    if (
+      hasStoreId &&
+      nextStoreId &&
+      req?.storeContext?.storeId &&
+      nextStoreId !== req.storeContext.storeId &&
+      !req.userContext?.isAdmin
+    ) {
+      throw new BadRequestError("Chỉ được gắn quỹ với cửa hàng đang thao tác");
+    }
+
+    if (nextType === FundType.CASH) data.isPersonal = false;
+    else if (nextIsPersonal && !nextStoreId) {
+      throw new BadRequestError("Tài khoản cá nhân phải thuộc một cửa hàng");
     }
     if (
       existing.type === FundType.CASH &&
@@ -197,7 +145,6 @@ export class FundService extends BaseService<Fund> {
         }),
       );
     }
-
   }
 
   private getBalanceOffsetAt(req?: RequestContext): Date {

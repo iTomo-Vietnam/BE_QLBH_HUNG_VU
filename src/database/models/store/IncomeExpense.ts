@@ -5,6 +5,7 @@ import { StoreEntity } from "./StoreEntity";
 import { PartnerSnapshot } from "../Partner";
 import { Partner } from "../Partner";
 import { Attribute, AttributeSnapshot } from "../Attribute";
+import { User } from "../User";
 import { Order } from "./Order";
 
 export enum IncomeExpenseType {
@@ -16,6 +17,13 @@ export enum IncomeExpenseStatus {
   DRAFT = "draft",
   COMPLETED = "completed",
   CANCELED = "canceled",
+}
+
+export enum PaymentPartyType {
+  CUSTOMER = "customer",
+  SUPPLIER = "supplier",
+  EMPLOYEE = "employee",
+  OTHER = "other",
 }
 
 @Entity("income_expenses")
@@ -62,6 +70,22 @@ export class IncomeExpense extends StoreEntity {
   partnerId: string | null;
   @Column({ type: "jsonb", nullable: true, default: null })
   partnerSnapshot: PartnerSnapshot | null;
+
+  @Column({ type: "enum", enum: PaymentPartyType, enumName: "income_expenses_payment_party_type", default: PaymentPartyType.OTHER })
+  paymentPartyType: PaymentPartyType;
+
+  @Column({ type: "boolean", default: false })
+  affectsDebt: boolean;
+
+  @Column({ type: "uuid", nullable: true })
+  paymentEmployeeId: string | null;
+
+  @ManyToOne(() => User, { onDelete: "SET NULL" })
+  @JoinColumn({ name: "paymentEmployeeId", foreignKeyConstraintName: "FK_income_expenses_payment_employee" })
+  paymentEmployee: User | null;
+
+  @Column({ type: "varchar", length: 255, nullable: true })
+  payerName: string | null;
 
   //? nội dung thu/chi
   @Column({ type: "text", nullable: true })

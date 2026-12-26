@@ -10,7 +10,7 @@ export class VatAdjustmentService extends BaseService<VatAdjustment> {
   protected repository: VatAdjustmentRepository;
   protected uniqueFields: (keyof VatAdjustment)[] = ["code"];
   protected timeField: keyof VatAdjustment = "occurredAt";
-  protected searchableFields: (keyof VatAdjustment)[] = ["code", "reason"];
+  protected searchableFields: (keyof VatAdjustment)[] = ["code"];
 
   constructor(
     @inject(VAT_ADJUSTMENT_TYPES.Repository) repository: VatAdjustmentRepository,
@@ -47,3 +47,4 @@ export class VatAdjustmentService extends BaseService<VatAdjustment> {
     data.deltaAmount = Number(countedAmount) - Number(expectedAmount);
   }
 }
+

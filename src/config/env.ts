@@ -91,6 +91,9 @@ export const config = {
     process.env.VAPID_PRIVATE_KEY ||
     "rFvWwbJNhIco9X8IUBPBHR-aIwn0gpXQ3F_g-DPQSIs",
 
+  // Khóa service account của Firebase (JSON hoặc base64) để gửi thông báo đẩy
+  FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT || "",
+
   OTP_EXPIRES_MINUTES: parseInt(process.env.OTP_EXPIRES_MINUTES || "10", 10),
 
   GOOGLE_OAUTH_CLIENT_ID:

@@ -4,6 +4,8 @@ import { authenticate } from "@/shared/middleware/auth.middleware";
 import { zodValidate } from "@/shared/middleware/validation.middleware";
 import {
   LoginSchema,
+  LogoutSchema,
+  RegisterDeviceTokenSchema,
   SeenNotificationSchema,
   UpdateAuthSchema,
 } from "./auth.validator";
@@ -19,6 +21,12 @@ export class AuthRouter {
       "/notifications",
       authenticate,
       controller.getUserNotifications,
+    );
+    this.router.get(
+      "/notifications/:id",
+      authenticate,
+      zodValidate(BaseParamsSchema, "params"),
+      controller.getUserNotification,
     );
     this.router.post(
       "/notifications/:id/mark-as-read",
@@ -43,7 +51,18 @@ export class AuthRouter {
       zodValidate(LoginSchema, "body"),
       controller.login,
     );
-    this.router.post("/logout", authenticate, controller.logout);
+    this.router.post(
+      "/logout",
+      authenticate,
+      zodValidate(LogoutSchema, "body"),
+      controller.logout,
+    );
+    this.router.post(
+      "/device-token",
+      authenticate,
+      zodValidate(RegisterDeviceTokenSchema, "body"),
+      controller.registerDeviceToken,
+    );
     this.router.get("/me", authenticate, controller.current);
     this.router.put(
       "/me",

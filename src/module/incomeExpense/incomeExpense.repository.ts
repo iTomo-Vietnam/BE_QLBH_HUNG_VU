@@ -46,6 +46,12 @@ export class IncomeExpenseRepository extends BaseRepository<IncomeExpense> {
       }
     }
     if (fundIds.length) qb.andWhere(`${alias}.fundId IN (:...incomeExpenseFundIds)`, { incomeExpenseFundIds: fundIds });
+    if (query.fundType) {
+      qb.andWhere(
+        `EXISTS (SELECT 1 FROM funds fund_type WHERE fund_type.id = "${alias}"."fundId" AND fund_type.type = :fundType)`,
+        { fundType: query.fundType },
+      );
+    }
     if (partnerIds.length) qb.andWhere(`${alias}.partnerId IN (:...incomeExpensePartnerIds)`, { incomeExpensePartnerIds: partnerIds });
     if (orderIds.length) qb.andWhere(`${alias}.orderId IN (:...incomeExpenseOrderIds)`, { incomeExpenseOrderIds: orderIds });
   }

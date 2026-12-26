@@ -11,8 +11,10 @@ import {
   NOTIFICATION_TYPES,
   NotificationRepository,
   NotificationService,
+  PushService,
 } from "../notification";
 import logger from "@/shared/utils/logger";
+import { NotFoundError } from "@/shared/types/errors";
 import { BaseParamsDto } from "@/shared/base/BaseValidator";
 
 @injectable()
@@ -23,6 +25,8 @@ export class AuthController {
     private notificationService: NotificationService,
     @inject(NOTIFICATION_TYPES.NotificationRepository)
     private notificationRepository: NotificationRepository,
+    @inject(NOTIFICATION_TYPES.PushService)
+    private readonly pushService: PushService,
   ) {}
 
   login = asyncHandler(async (req: Request, res: Response) => {
@@ -36,7 +40,10 @@ export class AuthController {
     });
   });
   logout = asyncHandler(async (req: Request, res: Response) => {
-    await this.service.logout(req.user!.userId);
+    const { userId } = req.user!;
+    if (req.body.deviceToken)
+      await this.pushService.removeToken(userId, req.body.deviceToken);
+    await this.service.logout(userId);
     res.clearCookie("accessToken");
     res.clearCookie("refreshToken");
     res.json({
@@ -45,6 +52,11 @@ export class AuthController {
       message: "auth.logout.success",
       data: true,
     });
+  });
+  registerDeviceToken = asyncHandler(async (req: Request, res: Response) => {
+    const { token, platform } = req.body;
+    await this.pushService.registerToken(req.user!.userId, token, platform);
+    sendResponse({ res });
   });
   current = asyncHandler(async (req: Request, res: Response) => {
     const data = await this.service.getCurrent(
@@ -116,6 +128,15 @@ export class AuthController {
       }
     },
   );
+
+  getUserNotification = asyncHandler(async (req: Request, res: Response) => {
+    const { id } = req.params as BaseParamsDto;
+    const data = await this.notificationRepository.findOne({
+      where: { id, userId: req.user!.userId },
+    });
+    if (!data) throw new NotFoundError("Thông báo không tồn tại");
+    sendResponse({ res, data });
+  });
 
   seenUserNotification = asyncHandler(
     async (req: Request, res: Response, next: NextFunction) => {

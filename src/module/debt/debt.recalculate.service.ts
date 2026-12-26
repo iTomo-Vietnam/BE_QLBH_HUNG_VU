@@ -9,12 +9,10 @@ import {
   Order,
   OrderStatus,
   OrderType,
-  PartnerType,
 } from "@/database/models";
+import { PaymentPartyType } from "@/database/models/store/IncomeExpense";
 import { DebtSide, TransactionType } from "@/shared/constants/enum";
 import { TransactionService } from "@/shared/base/TransactionService";
-import { PARTNER_TYPES } from "../partner/partner.types";
-import { PartnerRepository } from "../partner/partner.repository";
 import { DEBT_TRANSACTION_TYPES } from "../debtTransaction/debtTransaction.types";
 import { DebtTransactionRepository } from "../debtTransaction/debtTransaction.repository";
 
@@ -29,8 +27,6 @@ export class DebtRecalculateService extends TransactionService {
   constructor(
     @inject(DEBT_TRANSACTION_TYPES.Repository)
     private transactionRepository: DebtTransactionRepository,
-    @inject(PARTNER_TYPES.PartnerRepository)
-    private partnerRepository: PartnerRepository,
   ) {
     super();
   }
@@ -135,6 +131,8 @@ export class DebtRecalculateService extends TransactionService {
       | "type"
       | "status"
       | "partnerId"
+      | "paymentPartyType"
+      | "affectsDebt"
       | "amount"
       | "occurredAt"
       | "code"
@@ -149,29 +147,19 @@ export class DebtRecalculateService extends TransactionService {
     await this.removeIncomeExpenseReferences(item.id, manager);
 
     if (item.status !== IncomeExpenseStatus.COMPLETED) return;
-    if (!item.partnerId || Number(item.amount || 0) <= 0) return;
+    if (!item.affectsDebt || !item.partnerId || Number(item.amount || 0) <= 0) return;
 
-    const partner = await this.partnerRepository
-      .getRepository(manager)
-      .findOne({ where: { id: item.partnerId, deletedAt: null } as any });
-    if (!partner) return;
-
-    const side =
-      partner.type === PartnerType.CUSTOMER
-        ? DebtSide.RECEIVABLE
-        : partner.type === PartnerType.SUPPLIER ||
-            partner.type === PartnerType.SHIPPER
-          ? DebtSide.PAYABLE
-          : null;
-    if (!side) return;
+    const isCustomer = item.paymentPartyType === PaymentPartyType.CUSTOMER;
+    if (!isCustomer && item.paymentPartyType !== PaymentPartyType.SUPPLIER) return;
+    const isIncome = item.type === IncomeExpenseType.INCOME;
+    const side = isCustomer ? DebtSide.RECEIVABLE : DebtSide.PAYABLE;
 
     await this.transactionRepository.create(
       {
         occurredAt: item.occurredAt,
         partnerId: item.partnerId,
         side,
-        // Thu tiền/chi tiền đều làm giảm số nợ đang theo dõi.
-        type: TransactionType.OUT,
+        type: isCustomer === isIncome ? TransactionType.OUT : TransactionType.IN,
         amount: Number(item.amount),
         refType,
         refId: item.id,
@@ -230,3 +218,4 @@ export class DebtRecalculateService extends TransactionService {
     }
   }
 }
+

@@ -20,7 +20,7 @@ export class DebtController {
   getPartnerDebtReport = async (req: Request, res: Response): Promise<void> => {
     try {
       const query = req.query as unknown as GetPartnerDebtReportQueryDto;
-      const result = await this.debtService.getPartnerDebtReport(query);
+      const result = await this.debtService.getPartnerDebtReport(query, req.availableStoreIds);
       res.json(result);
     } catch (error: any) {
       if (error?.name === "ZodError") {
@@ -36,7 +36,7 @@ export class DebtController {
   ): Promise<void> => {
     try {
       const query = req.query as unknown as GetTransactionDetailsQueryDto;
-      const result = await this.debtService.getTransactionDetails(query);
+      const result = await this.debtService.getTransactionDetails(query, req.availableStoreIds);
       res.json(result);
     } catch (error: any) {
       if (error?.name === "ZodError") {
@@ -65,3 +65,4 @@ export class DebtController {
     });
   };
 }
+

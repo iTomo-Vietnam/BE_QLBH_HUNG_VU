@@ -7,8 +7,9 @@ import { AttributeRepository } from "@/module/attribute/attribute.repository";
 import { ATTRIBUTE_TYPES } from "@/module/attribute/attribute.types";
 import { ProductService } from "@/module/product/product.service";
 import { PRODUCT_TYPES } from "@/module/product/product.types";
-import { ExportColumnConfig } from "../excel.types";
+import { EXCEL_TYPES, ExportColumnConfig } from "../excel.types";
 import { applyColumnFormats, formatHeader } from "../excel.dropdown";
+import { ProductExcelImages } from "./product.excel.images";
 import {
   PRODUCT_BUSINESS_STORE_COLUMNS,
   PRODUCT_COLUMNS,
@@ -24,6 +25,8 @@ export class ProductExcelTemplate {
     private productService: ProductService,
     @inject(ATTRIBUTE_TYPES.AttributeRepository)
     private attributeRepository: AttributeRepository,
+    @inject(EXCEL_TYPES.ProductExcelImages)
+    private productImages: ProductExcelImages,
   ) {}
 
   async generateTemplate(): Promise<ExcelJS.Workbook> {
@@ -48,6 +51,7 @@ export class ProductExcelTemplate {
       weightUnit: "kg",
       description: "Dòng mẫu, có thể xóa trước khi nhập",
       note: "",
+      imageLinks: "",
     });
     this.applyRowsValidation(sheet, PRODUCT_COLUMNS);
 
@@ -90,6 +94,12 @@ export class ProductExcelTemplate {
     guide.addRow([
       "Các cột Thương hiệu, Đơn vị tính sẽ tự tạo danh mục nếu chưa tồn tại.",
     ]);
+    guide.addRow([
+      "Link ảnh: nhập link đầy đủ bắt đầu bằng http:// hoặc https://, nhiều link cách nhau bằng dấu phẩy. Ảnh đầu tiên là ảnh chính.",
+    ]);
+    guide.addRow([
+      "Khi cập nhật hàng hóa đã có: để trống ô Link ảnh thì giữ nguyên ảnh cũ, có link thì bộ ảnh cũ được thay bằng các ảnh trong ô.",
+    ]);
     guide.getColumn(1).width = 110;
     guide.getRow(1).font = { bold: true, size: 14 };
     return workbook;
@@ -101,6 +111,7 @@ export class ProductExcelTemplate {
     filters?: Record<string, any>,
     extraUnitColumns?: ExportColumnConfig[],
     businessStoreColumns?: ExportColumnConfig[],
+    hostUrl?: string,
   ): Promise<ExcelJS.Workbook> {
     const workbook = new ExcelJS.Workbook();
     const mainColumns = columns.length ? columns : PRODUCT_COLUMNS;
@@ -115,15 +126,28 @@ export class ProductExcelTemplate {
       req,
     );
     const products = result.data || [];
+    // Ẩn giá bán / giá vốn trong file xuất nếu người dùng không có quyền.
+    products.forEach((product) =>
+      this.productService.stripPricesByPermission(product, req),
+    );
     const groupPathMap = await this.getProductGroupPathMap();
     const sheet = this.createSheet(
       workbook,
       PRODUCT_SHEET_NAMES.MAIN,
       mainColumns,
     );
+    const imageLinks = mainColumns.some((c) => c.field === "imageLinks")
+      ? await this.productImages.getLinks(
+          products.map((product) => product.id),
+          hostUrl,
+        )
+      : new Map<string, string>();
     const productRowMap = new Map<string, number>();
     products.forEach((product, index) => {
-      sheet.addRow(this.productRow(product, groupPathMap));
+      sheet.addRow({
+        ...this.productRow(product, groupPathMap),
+        imageLinks: imageLinks.get(product.id) || "",
+      });
       productRowMap.set(product.code, index + 2);
     });
     applyColumnFormats(sheet, mainColumns);

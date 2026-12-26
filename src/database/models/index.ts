@@ -13,13 +13,14 @@ import { Fund, FundSnapshot, FundType } from "./Fund";
 import { FundAdjustment } from "./FundAdjustment";
 import { FundTransaction, FundTransactionRefType } from "./FundTransaction";
 import { FundTransfer } from "./FundTransfer";
+import { DeviceToken, DevicePlatform } from "./DeviceToken";
 import { Notification, ActionType, NotificationType } from "./Notification";
 import { OtpToken, OtpPurpose } from "./OtpToken";
 import { Partner, PartnerSnapshot, PartnerType } from "./Partner";
 import { PartnerContact } from "./PartnerContact";
 import { Product, ProductSnapshot, StockMetadata } from "./Product";
 import { ProductExtraUnit } from "./ProductExtraUnit";
-import { Role, RoleType } from "./Role";
+import { Role } from "./store/Role";
 import { Store, StoreSnapshot } from "./Store";
 import { StoreTransfer } from "./StoreTransfer";
 import { StoreTransferLine } from "./StoreTransferLine";
@@ -52,12 +53,18 @@ import { StoreUser } from "./store/StoreUser";
 import { InternalExport } from "./store/InternalExport";
 import { InternalExportLine } from "./store/InternalExportLine";
 import { OperationLog } from "./OperationLog";
+import { TransferNote, TransferNoteStatus } from "./TransferNote";
+import {
+  DailyReport,
+  DailyReportStatus,
+} from "./DailyReport";
 
 /** Single source of truth for TypeORM entities in the store-scoped model. */
 export const entities = [
   Attribute,
   DebtAdjustment,
   DebtTransaction,
+  DeviceToken,
   File,
   Fund,
   FundAdjustment,
@@ -89,6 +96,8 @@ export const entities = [
   InternalExport,
   InternalExportLine,
   OperationLog,
+  TransferNote,
+  DailyReport,
 ];
 
 export {
@@ -101,6 +110,8 @@ export {
   DebtAdjustment,
   DebtTransaction,
   DebtRefType,
+  DeviceToken,
+  DevicePlatform,
   File,
   EntityType,
   FileCategory,
@@ -130,7 +141,6 @@ export {
   StoreProduct,
   StoreProductLocation,
   Role,
-  RoleType,
   Store,
   StoreSnapshot,
   StoreTransfer,
@@ -156,4 +166,8 @@ export {
   OrderLine,
   ReturnOrderTypes,
   OperationLog,
+  TransferNote,
+  TransferNoteStatus,
+  DailyReport,
+  DailyReportStatus,
 };

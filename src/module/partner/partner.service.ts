@@ -8,7 +8,6 @@ import { PARTNER_TYPES } from "./partner.types";
 import { PartnerRepository } from "./partner.repository";
 import { PartnerContactRepository } from "../partnerContact/partnerContact.repository";
 import { PARTNER_CONTACT_TYPES } from "../partnerContact/partnerContact.types";
-import { generateCode } from "@/shared/utils/code.utils";
 import { PartnerQueryDto } from "./partner.validator";
 import { DEBT_TYPES } from "../debt/debt.types";
 import { DebtService } from "../debt/debt.service";
@@ -23,14 +22,9 @@ export class PartnerService extends BaseService<Partner> {
   protected searchableFields = [
     "name",
     "code",
-    "email",
     "phone",
+    "email",
     "taxCode",
-    "note",
-    "address.state",
-    "address.ward",
-    "address.detail",
-    "group.name",
   ];
 
   constructor(
@@ -76,10 +70,6 @@ export class PartnerService extends BaseService<Partner> {
     if (data.type !== PartnerType.CUSTOMER) {
       data.gender = null;
       data.dob = null;
-    }
-
-    if (!data.code) {
-      data.code = await generateCode(data.type || "partner");
     }
 
     const { contacts } = data;

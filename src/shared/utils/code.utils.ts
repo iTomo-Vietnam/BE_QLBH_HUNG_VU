@@ -151,6 +151,18 @@ export const codeConfig: Record<string, CodeConfig> = {
     length: 3,
     resetPeriod: "monthly",
   },
+  usage: {
+    entity: InternalExport,
+    prefix: "PXSD",
+    length: 3,
+    resetPeriod: "monthly",
+  },
+  damaged: {
+    entity: InternalExport,
+    prefix: "PXH",
+    length: 3,
+    resetPeriod: "monthly",
+  },
   order: { entity: Order, prefix: "DH", length: 4, resetPeriod: "monthly" },
   sale: { entity: Order, prefix: "HĐ", length: 4, resetPeriod: "monthly" },
   salereturn: {

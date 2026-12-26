@@ -1,3 +1,4 @@
+import { buildSearchPattern, searchCondition } from "@/shared/utils/search.utils";
 import {
   Repository,
   EntityTarget,
@@ -16,7 +17,7 @@ import {
 } from "typeorm";
 import { createHash } from "crypto";
 import DatabaseConfig from "@/config/database";
-import { NotFoundError } from "@/shared/types/errors";
+import { BadRequestError, NotFoundError } from "@/shared/types/errors";
 import { injectable } from "inversify";
 import { generateCode } from "../utils/code.utils";
 import logger from "../utils/logger";
@@ -46,6 +47,7 @@ export interface MoreQueryOptions<T> {
   creatorIds?: string[]; // Filter by multiple creator IDs
   updaterIds?: string[]; // Filter by multiple updater IDs
   storeIds?: string[]; // Filter by multiple store IDs
+  accessibleStoreIds?: string[]; // Store IDs allowed by the active module permission
   storeId?: string; // Example field for filtering by store ID
   states?: string[];
   wards?: string[];
@@ -125,25 +127,6 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     options: IFindPaginationOptions<T>,
   ): Promise<void> {
     // mặc định không làm gì — repo con override khi cần join/group/select thêm
-  }
-
-  private isTextLikeColumnType(columnType: unknown): boolean {
-    const normalizedType =
-      typeof columnType === "string"
-        ? columnType.toLowerCase()
-        : typeof columnType === "function"
-          ? columnType.name.toLowerCase()
-          : String(columnType).toLowerCase();
-
-    return [
-      "string",
-      "text",
-      "varchar",
-      "char",
-      "character",
-      "character varying",
-      "citext",
-    ].includes(normalizedType);
   }
 
   /**
@@ -366,6 +349,21 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
       qb.withDeleted();
     }
 
+    const metadata = repo.metadata;
+    const accessibleStoreIds = req?.availableStoreIds;
+    if (
+      Array.isArray(accessibleStoreIds) &&
+      metadata.columns.some((column) => column.propertyName === "storeId")
+    ) {
+      if (accessibleStoreIds.length === 0) qb.andWhere("1 = 0");
+      else {
+        qb.andWhere(
+          "(entity.storeId IN (:...accessibleStoreIds) OR entity.storeId IS NULL)",
+          { accessibleStoreIds },
+        );
+      }
+    }
+
     // Join relations nếu có (đệ quy cho nested relations)
     if (this.relations) {
       this.joinRelations(qb, this.relations, "entity");
@@ -375,8 +373,10 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
 
     // Gọi extendQueryBuilder để thêm các select/extra fields
     await this.extendQueryBuilder(qb, {
-      moreQuery: req?.query,
-      storeId: req?.storeContext?.storeId,
+      moreQuery: {
+        ...(req?.query || {}),
+        accessibleStoreIds: req?.availableStoreIds,
+      },
     });
 
     // Nếu có extra select/group thì mapRawEntities, ngược lại getOne
@@ -425,6 +425,19 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     }
 
     // Relations
+    const accessibleStoreIds = req?.availableStoreIds;
+    if (
+      Array.isArray(accessibleStoreIds) &&
+      repo.metadata.columns.some((column) => column.propertyName === "storeId")
+    ) {
+      if (accessibleStoreIds.length === 0) qb.andWhere("1 = 0");
+      else {
+        qb.andWhere(
+          "(entity.storeId IN (:...accessibleStoreIds) OR entity.storeId IS NULL)",
+          { accessibleStoreIds },
+        );
+      }
+    }
     if (this.relations) {
       this.joinRelations(qb, this.relations, "entity");
     }
@@ -433,7 +446,7 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
 
     // Extend
     await this.extendQueryBuilder(qb, {
-      moreQuery: req?.query,
+      moreQuery: { ...(req?.query || {}), accessibleStoreIds },
     });
 
     const hasGroupBy = (qb as any).expressionMap?.groupBys?.length > 0;
@@ -510,7 +523,8 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
         : this.selectedFieldsForList || this.selectedFields);
     this.applySelectTree(qb, selectedFields, "entity");
 
-    if (options.keyword) {
+    const searchPattern = buildSearchPattern(options.keyword);
+    if (searchPattern) {
       let textSearchableFields: string[] = [];
 
       const resolveFieldAlias = (field: string): string | null => {
@@ -572,18 +586,26 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
           .map((f) => resolveFieldAlias(String(f)))
           .filter(Boolean) as string[];
       } else {
-        const autoDetectedFields = repository.metadata.columns
-          .filter((column) => this.isTextLikeColumnType(column.type))
-          .map((column) => `entity.${column.propertyName}`);
+        // Service chưa khai báo searchableFields: chỉ tìm theo mã/tên của chính
+        // entity, hoặc của quan hệ khi entity không có hai trường này.
+        textSearchableFields = ["code", "name"]
+          .filter((field) =>
+            repository.metadata.findColumnWithPropertyName(field),
+          )
+          .map((field) => `entity.${field}`);
 
-        textSearchableFields.push(...autoDetectedFields);
-
-        // Thêm field từ relations (name, code)
-        const allRelations = { ...this.relations, ...options.relations };
-        if (allRelations) {
-          Object.keys(allRelations).forEach((relationKey) => {
-            ["name", "code"].forEach((col) => {
-              const resolved = resolveFieldAlias(`${relationKey}.${col}`);
+        if (!textSearchableFields.length) {
+          Object.keys(allRelations || {}).forEach((relationKey) => {
+            const relation =
+              repository.metadata.findRelationWithPropertyPath(relationKey);
+            ["code", "name"].forEach((column) => {
+              if (
+                !relation?.inverseEntityMetadata.findColumnWithPropertyName(
+                  column,
+                )
+              )
+                return;
+              const resolved = resolveFieldAlias(`${relationKey}.${column}`);
               if (resolved) textSearchableFields.push(resolved);
             });
           });
@@ -592,24 +614,9 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
 
       // ===== 2. Apply WHERE search =====
       if (textSearchableFields.length > 0) {
-        qb.andWhere(
-          new Brackets((qb1) => {
-            textSearchableFields.forEach((field, idx) => {
-              const fieldExpression = `CAST(${field} AS TEXT)`;
-
-              const condition = `
-                      unaccent(LOWER(${fieldExpression}))
-                      ILIKE unaccent(LOWER(:keyword))
-                    `;
-
-              if (idx === 0) {
-                qb1.where(condition, { keyword: `%${options.keyword}%` });
-              } else {
-                qb1.orWhere(condition);
-              }
-            });
-          }),
-        );
+        qb.andWhere(searchCondition(textSearchableFields, ":keyword"), {
+          keyword: searchPattern,
+        });
       }
     }
 
@@ -635,8 +642,14 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
       typeof addressFilterSource === "object"
     ) {
       const addressFilters = [
-        { key: "state", values: normalizeQueryArray((addressFilterSource as any).states) },
-        { key: "ward", values: normalizeQueryArray((addressFilterSource as any).wards) },
+        {
+          key: "state",
+          values: normalizeQueryArray((addressFilterSource as any).states),
+        },
+        {
+          key: "ward",
+          values: normalizeQueryArray((addressFilterSource as any).wards),
+        },
       ];
 
       for (const { key, values } of addressFilters) {
@@ -676,7 +689,27 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
         (col) => col.propertyName === "storeId",
       );
       if (hasStoreIdColumn) {
-        qb.andWhere("entity.storeId IN (:...storeIds)", { storeIds });
+        qb.andWhere(
+          "(entity.storeId IN (:...storeIds) OR entity.storeId IS NULL)",
+          { storeIds },
+        );
+      }
+    }
+
+    const accessibleStoreIds = (options.moreQuery || options)
+      .accessibleStoreIds;
+    if (Array.isArray(accessibleStoreIds)) {
+      const hasStoreIdColumn = entityMetadata.columns.some(
+        (col) => col.propertyName === "storeId",
+      );
+      if (hasStoreIdColumn) {
+        if (accessibleStoreIds.length === 0) qb.andWhere("1 = 0");
+        else {
+          qb.andWhere(
+            "(entity.storeId IN (:...accessibleStoreIds) OR entity.storeId IS NULL)",
+            { accessibleStoreIds },
+          );
+        }
       }
     }
 
@@ -811,7 +844,10 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
       const dateField = String(options.timeField);
       const end = new Date(options.endAt);
       const rawEndAt = (options.moreQuery || options).endAt;
-      if (typeof rawEndAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawEndAt)) {
+      if (
+        typeof rawEndAt === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(rawEndAt)
+      ) {
         end.setUTCHours(23, 59, 59, 999);
       }
       qb.andWhere(`entity.${dateField} BETWEEN :start AND :end`, {
@@ -1054,8 +1090,18 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
     }
 
     if (hasStoreIdColumn) {
+      const allowsGlobalStoreScope = (this.entityClass as any).name === "Fund";
+      if (req && !storeId && !allowsGlobalStoreScope)
+        throw new BadRequestError("Vui lòng chọn cửa hàng đang thao tác");
       if ((data as any).storeId === undefined) {
         (data as any).storeId = storeId || null;
+      }
+      if (
+        req &&
+        (data as any).storeId !== storeId &&
+        !(allowsGlobalStoreScope && (data as any).storeId == null)
+      ) {
+        throw new BadRequestError("Dữ liệu phải thuộc cửa hàng đang thao tác");
       }
     }
 
@@ -1063,8 +1109,7 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
       (column) => column.propertyName === "code",
     );
     if (hasCodeColumn && !(data as any).code) {
-      const storeId = (data as any).storeId;
-      const code = await generateCode(entityInfo.name, storeId);
+      const code = await generateCode((data as any).type ?? entityInfo.name);
       (data as any).code = code;
     }
     const entity = repo.create(data);
@@ -1135,9 +1180,21 @@ export abstract class BaseRepository<T extends ObjectLiteral> {
 
     if (hasStoreIdColumn) {
       const storeId = req?.storeContext?.storeId;
+      const allowsGlobalStoreScope = (this.entityClass as any).name === "Fund";
+      if (req && !storeId && !allowsGlobalStoreScope)
+        throw new BadRequestError("Vui lòng chọn cửa hàng đang thao tác");
       data.forEach((item) => {
         if ((item as any).storeId === undefined) {
           (item as any).storeId = storeId || null;
+        }
+        if (
+          req &&
+          (item as any).storeId !== storeId &&
+          !(allowsGlobalStoreScope && (item as any).storeId == null)
+        ) {
+          throw new BadRequestError(
+            "Dữ liệu phải thuộc cửa hàng đang thao tác",
+          );
         }
       });
     }

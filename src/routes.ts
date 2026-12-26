@@ -34,8 +34,6 @@ import { INVENTORY_TYPES } from "@/module/inventory/inventory.types";
 import { InventoryRouter } from "@/module/inventory/inventory.route";
 import { INVENTORY_ADJUSTMENT_TYPES } from "@/module/inventoryAdjustment/inventoryAdjustment.types";
 import { InventoryAdjustmentRouter } from "@/module/inventoryAdjustment/inventoryAdjustment.route";
-import { INVENTORY_TRANSACTION_TYPES } from "@/module/inventoryTransaction/inventoryTransaction.types";
-import { InventoryTransactionRouter } from "@/module/inventoryTransaction/inventoryTransaction.route";
 import { STORE_TRANSFER_TYPES } from "@/module/storeTransfer/storeTransfer.types";
 import { StoreTransferRouter } from "@/module/storeTransfer/storeTransfer.route";
 import { INTERNAL_EXPORT_TYPES } from "@/module/internalExport/internalExport.types";
@@ -81,6 +79,13 @@ import { ExcelRouter } from "@/module/excel/excel.route";
 import { DASHBOARD_TYPES } from "@/module/dashboard/dashboard.types";
 import { DashboardRouter } from "@/module/dashboard/dashboard.route";
 import { LOG_TYPES, LogRouter } from "./module/log";
+import { ANALYSIS_TYPES, AnalysisRouter } from "@/module/analysis";
+import { TRANSFER_NOTE_TYPES } from "@/module/transferNote/transferNote.types";
+import { TransferNoteRouter } from "@/module/transferNote/transferNote.route";
+import { DAILY_REPORT_TYPES } from "@/module/dailyReport/dailyReport.types";
+import { DailyReportRouter } from "@/module/dailyReport/dailyReport.route";
+
+import { ReportsRouter } from "@/module/reports/reports.route";
 
 const router = Router();
 router.use(companyResolver);
@@ -90,6 +95,7 @@ router.use(
   container.get<AuthRouter>(AUTH_TYPES.AuthRouter).getRouter(),
 );
 router.use(authenticate, authorization);
+router.use("/reports", container.get(ReportsRouter).router);
 router.use("/log", container.get<LogRouter>(LOG_TYPES.LogRouter).getRouter());
 router.use(
   "/excel",
@@ -98,6 +104,10 @@ router.use(
 router.use(
   "/dashboard",
   container.get<DashboardRouter>(DASHBOARD_TYPES.Router).getRouter(),
+);
+router.use(
+  "/analysis",
+  container.get<AnalysisRouter>(ANALYSIS_TYPES.Router).getRouter(),
 );
 
 router.use(
@@ -163,6 +173,14 @@ router.use(
   "/income-expense",
   container.get<IncomeExpenseRouter>(INCOME_EXPENSE_TYPES.Router).getRouter(),
 );
+router.use(
+  "/transfer-note",
+  container.get<TransferNoteRouter>(TRANSFER_NOTE_TYPES.Router).getRouter(),
+);
+router.use(
+  "/daily-report",
+  container.get<DailyReportRouter>(DAILY_REPORT_TYPES.Router).getRouter(),
+);
 router.use("/fund", container.get<FundRouter>(FUND_TYPES.Router).getRouter());
 router.use(
   "/fund-adjustment",
@@ -182,12 +200,6 @@ router.use(
   "/inventory-adjustment",
   container
     .get<InventoryAdjustmentRouter>(INVENTORY_ADJUSTMENT_TYPES.Router)
-    .getRouter(),
-);
-router.use(
-  "/inventory-transaction",
-  container
-    .get<InventoryTransactionRouter>(INVENTORY_TRANSACTION_TYPES.Router)
     .getRouter(),
 );
 router.use(

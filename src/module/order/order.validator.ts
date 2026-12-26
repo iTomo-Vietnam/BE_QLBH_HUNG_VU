@@ -1,4 +1,4 @@
-import { IncomeExpenseType, OrderStatus, OrderType } from "@/database/models";
+import { FundType, IncomeExpenseType, OrderStatus, OrderType } from "@/database/models";
 import {
   BaseCreateSchema,
   BaseLineSchema,
@@ -7,9 +7,18 @@ import {
   BaseUpdateSchema,
   DateTransform,
   zArrayable,
+  zBooleanLike,
 } from "@/shared/base/BaseValidator";
 import { RateType } from "@/shared/constants/enum";
 import * as z from "zod";
+
+/**
+ * Cách xử lý số tiền khách đưa thừa:
+ * - refund: trả lại khách, phiếu thu chỉ nhận phần đủ (ưu tiên chuyển khoản)
+ * - debt: phiếu thu nhận toàn bộ, phần dư tính vào công nợ khách hàng
+ */
+export const SurplusModeSchema = z.enum(["refund", "debt"]);
+export type SurplusMode = z.infer<typeof SurplusModeSchema>;
 
 export const OrderLineSchema = BaseLineSchema.extend({
   orderId: z.uuid().nullish(),
@@ -20,6 +29,7 @@ export const OrderLineSchema = BaseLineSchema.extend({
   unitId: z.uuid().nullish(),
   quantity: z.number().positive(),
   unitPrice: z.number().min(0),
+  taxRate: z.number().min(0).max(100).optional(),
 });
 
 export const CreateOrderSchema = BaseCreateSchema.extend({
@@ -31,6 +41,9 @@ export const CreateOrderSchema = BaseCreateSchema.extend({
   orderAt: DateTransform.optional(),
   occurredAt: DateTransform.nullish(),
   completeImmediately: z.boolean().optional().default(false),
+  packerId: z.uuid().nullish(),
+  notifyAllPackers: z.boolean().optional(),
+  surplusMode: SurplusModeSchema.optional(),
 
   partnerId: z.uuid().nullish(),
 
@@ -40,6 +53,7 @@ export const CreateOrderSchema = BaseCreateSchema.extend({
   returnDiscountType: z.enum(RateType).optional().default(RateType.AMOUNT),
   returnDiscountValue: z.number().nullish(),
 
+  vatMode: z.enum(["order", "line"]).optional(),
   taxType: z.enum(RateType).optional().default(RateType.AMOUNT),
   taxValue: z.number().nullish(),
 
@@ -100,6 +114,8 @@ export const CreateOrderSchema = BaseCreateSchema.extend({
 });
 
 export const UpdateOrderSchema = BaseUpdateSchema.extend({
+  completeImmediately: z.boolean().optional(),
+  surplusMode: SurplusModeSchema.optional(),
   code: z.string().optional(),
   invoiceNumber: z.string().trim().max(100).nullish(),
   partnerId: z.uuid().nullish(),
@@ -113,6 +129,7 @@ export const UpdateOrderSchema = BaseUpdateSchema.extend({
   returnDiscountType: z.enum(RateType).optional(),
   returnDiscountValue: z.number().optional(),
 
+  vatMode: z.enum(["order", "line"]).optional(),
   taxType: z.enum(RateType).optional(),
   taxValue: z.number().optional(),
 
@@ -144,6 +161,9 @@ export const OrderQuerySchema = BaseQuerySchema.extend({
   partnerId: z.uuid().optional(),
   statuses: zArrayable(z.enum(OrderStatus)),
   completerIds: zArrayable(z.uuid()),
+  packerIds: zArrayable(z.uuid()),
+  fundType: z.enum(FundType).optional(),
+  hasCostPriceChange: zBooleanLike(),
   grossAmountGte: z.coerce.number().min(0).optional(),
   grossAmountLte: z.coerce.number().min(0).optional(),
   grossAmountGt: z.coerce.number().min(0).optional(),

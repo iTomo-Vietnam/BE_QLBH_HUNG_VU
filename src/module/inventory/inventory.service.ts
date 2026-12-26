@@ -1,5 +1,7 @@
+import { buildSearchPattern, searchCondition } from "@/shared/utils/search.utils";
 import { inject, injectable } from "inversify";
-import { In, IsNull, EntityManager } from "typeorm";
+import { reportStores } from "@/module/reports/reports.validator";
+import { In, IsNull, LessThanOrEqual } from "typeorm";
 import { TransactionService } from "@/shared/base/TransactionService";
 import { ApiResponse } from "@/shared/types/interfaces";
 import {
@@ -14,9 +16,7 @@ import {
 import { INVENTORY_TYPES } from "./inventory.types";
 import { PRODUCT_TYPES } from "../product/product.types";
 import { ProductRepository } from "../product/product.repository";
-import { INVENTORY_TRANSACTION_TYPES } from "../inventoryTransaction/inventoryTransaction.types";
-import { InventoryTransactionRepository } from "../inventoryTransaction/inventoryTransaction.repository";
-import { StoreTransfer } from "@/database/models/StoreTransfer";
+import { InventoryRepository } from "./inventory.repository";
 
 type InventoryTransactionDetail = Omit<InventoryTransaction, "isDeleted"> & {
   closingQuantity: number;
@@ -30,154 +30,83 @@ export class InventoryService extends TransactionService {
   constructor(
     @inject(PRODUCT_TYPES.ProductRepository)
     private productRepository: ProductRepository,
-    @inject(INVENTORY_TRANSACTION_TYPES.Repository)
-    private transactionRepository: InventoryTransactionRepository,
+    @inject(INVENTORY_TYPES.InventoryRepository)
+    private transactionRepository: InventoryRepository,
   ) {
     super();
   }
-  async getStockReport(params: GetStockReportQueryDto): Promise<ApiResponse> {
+  async getStockReport(params: GetStockReportQueryDto, accessibleStoreIds?: string[]): Promise<ApiResponse> {
     const manager = await this.getManager();
     const startAt = params.startAt ? new Date(params.startAt) : new Date(0);
     const endAt = params.endAt ? new Date(params.endAt) : new Date();
-    const productQb = this.productRepository
-      .getRepository(manager)
-      .createQueryBuilder("p")
-      .where("p.deletedAt IS NULL");
-    if (params.productIds?.length)
-      productQb.andWhere("p.id IN (:...productIds)", {
-        productIds: params.productIds,
-      });
-    if (params.keyword)
-      productQb.andWhere("(p.code ILIKE :keyword OR p.name ILIKE :keyword)", {
-        keyword: `%${params.keyword}%`,
-      });
-    const products = await productQb.getMany();
-    const transactions = await this.transactionRepository
-      .getRepository(manager)
-      .find({
-        where: { deletedAt: IsNull() } as any,
-        order: { occurredAt: "ASC", createdAt: "ASC" } as any,
-      });
-    const requestedStores = params.storeIds?.length
-      ? new Set(params.storeIds)
-      : params.storeId
-        ? new Set([params.storeId])
-        : undefined;
-    const data = products.flatMap((product) => {
-      const productTransactions = transactions.filter(
-        (tx) =>
-          tx.productId === product.id &&
-          tx.occurredAt <= endAt &&
-          (!requestedStores || requestedStores.has(tx.storeId)),
-      );
-      const stores = [...new Set(productTransactions.map((tx) => tx.storeId))];
-      return stores.map((storeId) => {
-        const rows = productTransactions.filter((tx) => tx.storeId === storeId);
-        const opening = rows.filter((tx) => tx.occurredAt < startAt).at(-1);
-        const period = rows.filter(
-          (tx) => tx.occurredAt >= startAt && tx.occurredAt <= endAt,
-        );
-        const incoming = period.filter(
-          (tx) =>
-            tx.type === TransactionType.IN &&
-            tx.refType !== InventoryRefType.PRODUCT_PRICE_UPDATE,
-        );
-        const outgoing = period.filter(
-          (tx) =>
-            tx.type === TransactionType.OUT &&
-            tx.refType !== InventoryRefType.PRODUCT_PRICE_UPDATE,
-        );
-        const priceChanges = period.filter(
-          (tx) => tx.refType === InventoryRefType.PRODUCT_PRICE_UPDATE,
-        );
-        return {
-          ...product,
-          storeId,
-          openingQuantity: Number(opening?.quantityAfter) || 0,
-          openingAmount: Number(opening?.inventoryValueAfter) || 0,
-          inQuantity: incoming.reduce(
-            (s, tx) => s + Math.abs(Number(tx.quantity) || 0),
-            0,
-          ),
-          inAmount: incoming.reduce((s, tx) => s + (Number(tx.amount) || 0), 0),
-          outQuantity: outgoing.reduce(
-            (s, tx) => s + Math.abs(Number(tx.quantity) || 0),
-            0,
-          ),
-          outAmount: outgoing.reduce(
-            (s, tx) => s + (Number(tx.amount) || 0),
-            0,
-          ),
-          priceAdjustmentAmount: priceChanges.reduce(
-            (s, tx) =>
-              s +
-              (Number(tx.amount) || 0) *
-                (tx.type === TransactionType.IN ? 1 : -1),
-            0,
-          ),
-          closingQuantity: Number(rows.at(-1)?.quantityAfter) || 0,
-          closingAmount: Number(rows.at(-1)?.inventoryValueAfter) || 0,
-        };
-      });
-    });
-    return {
-      statusCode: 200,
-      success: true,
-      message: "OK",
-      data,
-      pagination: {
-        currentPage: params.page || 1,
-        size: params.size || data.length,
-        totalRecords: data.length,
-        totalPages: 1,
-      },
-    };
+    const storeIds = reportStores(params, accessibleStoreIds);
+    const metrics = ["openingQuantity", "openingAmount", "inQuantity", "inAmount", "outQuantity", "outAmount", "closingQuantity", "closingAmount"] as const;
+    const field = [...metrics, "name", "code"].find(key => key === params.sortBy) ?? "name";
+    const direction = params.sortOrder === "DESC" ? "DESC" : "ASC";
+    const values: unknown[] = [startAt, endAt, storeIds ?? null, params.productIds ?? null, buildSearchPattern(params.keyword)];
+    const conditions: string[] = [];
+    for (const key of metrics) {
+      for (const [suffix, operator] of [["Gte", ">="], ["Lte", "<="], ["Gt", ">"], ["Lt", "<"], ["Eq", "="]]) {
+        const bound = params[key + suffix];
+        if (bound != null && Number.isFinite(Number(bound))) {
+          values.push(Number(bound));
+          conditions.push(`"${key}" ${operator} $${values.length}`);
+        }
+      }
+    }
+    const page = params.page ?? 1;
+    const size = params.size ?? 20;
+    const totals = metrics.map(key => `COALESCE(SUM("${key}"),0)::float AS "${key}"`).join(",");
+    const [result] = await manager.query(
+      `WITH movements AS (
+         SELECT t."productId", t."occurredAt", t.type,
+           CASE WHEN t.type = 'in' THEN 1 ELSE -1 END AS sign,
+           ABS(t.quantity) AS qty, ABS(t.amount) AS amt
+         FROM inventory_transactions t WHERE t."deletedAt" IS NULL AND t."occurredAt" <= $2
+           AND ($3::uuid[] IS NULL OR t."storeId" = ANY($3::uuid[]))
+           AND ($4::uuid[] IS NULL OR t."productId" = ANY($4::uuid[]))
+       ), stock AS (
+         SELECT p.id, p.name, p.code, json_build_object('name', u.name) AS unit,
+           COALESCE(SUM(sign * qty) FILTER (WHERE m."occurredAt" < $1),0)::float AS "openingQuantity",
+           COALESCE(SUM(sign * amt) FILTER (WHERE m."occurredAt" < $1),0)::float AS "openingAmount",
+           COALESCE(SUM(qty) FILTER (WHERE m."occurredAt" >= $1 AND sign = 1),0)::float AS "inQuantity",
+           COALESCE(SUM(amt) FILTER (WHERE m."occurredAt" >= $1 AND sign = 1),0)::float AS "inAmount",
+           COALESCE(SUM(qty) FILTER (WHERE m."occurredAt" >= $1 AND sign = -1),0)::float AS "outQuantity",
+           COALESCE(SUM(amt) FILTER (WHERE m."occurredAt" >= $1 AND sign = -1),0)::float AS "outAmount",
+           SUM(sign * qty)::float AS "closingQuantity", SUM(sign * amt)::float AS "closingAmount"
+         FROM movements m JOIN products p ON p.id = m."productId" LEFT JOIN attributes u ON u.id = p."baseUnitId"
+         WHERE p."deletedAt" IS NULL AND ($5::text IS NULL OR ${searchCondition(["p.code", "p.name"], "$5::text")}) GROUP BY p.id, u.name
+       ), filtered AS (SELECT * FROM stock ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}),
+       page_rows AS (SELECT * FROM filtered ORDER BY "${field}" ${direction}, id LIMIT $${values.length+1} OFFSET $${values.length+2})
+       SELECT COALESCE((SELECT json_agg(r ORDER BY "${field}" ${direction}, id) FROM page_rows r), '[]'::json) AS data,
+         COUNT(*)::int AS total, ${totals} FROM filtered`,
+      [...values, size, (page-1)*size],
+    );
+    const {data, total, ...summary} = result;
+    return { statusCode: 200, success: true, message: "OK", data, summary,
+      pagination: { currentPage: page, size, totalRecords: total, totalPages: Math.ceil(total/size) } };
   }
 
   async getTransactionDetails(
     params: GetTransactionDetailsQueryDto,
+    accessibleStoreIds?: string[],
   ): Promise<ApiResponse<InventoryTransactionDetail[]>> {
     const manager = await this.getManager();
     const page = Math.max(1, Number(params.page) || 1);
     const size = Math.max(1, Number(params.size) || 20);
     const startAt = params.startAt ? new Date(params.startAt) : new Date(0);
     const endAt = params.endAt ? new Date(params.endAt) : new Date();
-    const rows = await this.transactionRepository
-      .getRepository(manager)
-      .find({
-        where: {
-          productId: params.productId,
-          ...(params.storeId ? { storeId: params.storeId } : {}),
-          deletedAt: IsNull(),
-        } as any,
-        order: { occurredAt: "ASC", createdAt: "ASC", id: "ASC" } as any,
-      });
-
-    const internalTransferIds = new Set<string>();
-    if (!params.storeId) {
-      const transferIds = [
-        ...new Set(
-          rows
-            .filter((tx) => tx.refType === InventoryRefType.TRANSFER)
-            .map((tx) => tx.refId),
-        ),
-      ];
-      if (transferIds.length) {
-        const transfers = await manager.getRepository(StoreTransfer).find({
-          where: { id: In(transferIds), deletedAt: IsNull() } as any,
-          select: { id: true, fromStoreId: true, toStoreId: true } as any,
-        });
-        transfers.forEach((transfer) => {
-          if (
-            transfer.fromStoreId &&
-            transfer.toStoreId &&
-            transfer.fromStoreId !== transfer.toStoreId
-          ) {
-            internalTransferIds.add(transfer.id);
-          }
-        });
-      }
-    }
+    const filteredStoreIds = reportStores(params, accessibleStoreIds);
+    const storeId = filteredStoreIds?.length === 1 ? filteredStoreIds[0] : undefined;
+    const rows = await this.transactionRepository.getRepository(manager).find({
+      where: {
+        productId: params.productId,
+        occurredAt: LessThanOrEqual(endAt),
+        ...(filteredStoreIds ? { storeId: In(filteredStoreIds) } : {}),
+        deletedAt: IsNull(),
+      } as any,
+      order: { occurredAt: "ASC", createdAt: "ASC", id: "ASC" } as any,
+    });
 
     type Balance = { quantity: number; amount: number };
     const balances = new Map<string, Balance>();
@@ -212,21 +141,14 @@ export class InventoryService extends TransactionService {
       if (tx.occurredAt > endAt) continue;
 
       if (!openingBalance && tx.occurredAt >= startAt) {
-        openingBalance = params.storeId
-          ? { ...getBalance(params.storeId) }
+        openingBalance = storeId
+          ? { ...getBalance(storeId) }
           : getTotalBalance();
       }
 
-      // Chuyển kho nội bộ không làm thay đổi tồn toàn hệ thống. Khi xem
-      // riêng một cửa hàng, giao dịch nhập/xuất vẫn được giữ lại.
-      if (
-        !params.storeId &&
-        tx.refType === InventoryRefType.TRANSFER &&
-        internalTransferIds.has(tx.refId)
-      ) {
-        continue;
-      }
-
+      // Giữ cả giao dịch chuyển kho trong báo cáo tổng hệ thống để người dùng
+      // theo dõi đầy đủ các mốc xuất/nhập; khi xem riêng chi nhánh vẫn lọc theo
+      // storeId như bình thường.
       const balance = getBalance(tx.storeId);
       const quantity = Math.abs(Number(tx.quantity) || 0);
       const amount = Math.abs(Number(tx.amount) || 0);
@@ -244,9 +166,7 @@ export class InventoryService extends TransactionService {
         totalOutAmount += amount;
       }
 
-      const runningBalance = params.storeId
-        ? balance
-        : getTotalBalance();
+      const runningBalance = storeId ? balance : getTotalBalance();
       const runningCostPrice = getCostPrice(runningBalance);
       const detail: InventoryTransactionDetail = {
         ...tx,
@@ -262,13 +182,13 @@ export class InventoryService extends TransactionService {
     }
 
     if (!openingBalance) {
-      openingBalance = params.storeId
-        ? { ...getBalance(params.storeId) }
+      openingBalance = storeId
+        ? { ...getBalance(storeId) }
         : getTotalBalance();
     }
 
-    const closingBalance = params.storeId
-      ? getBalance(params.storeId)
+    const closingBalance = storeId
+      ? getBalance(storeId)
       : getTotalBalance();
     const totalRecords = transactions.length;
     const totalPages = Math.ceil(totalRecords / size);
