@@ -1,4 +1,5 @@
 import { AddressSchema, BaseUpdateSchema } from "@/shared/base/BaseValidator";
+import { DevicePlatform } from "@/database/models/DeviceToken";
 import { z } from "zod";
 
 export const LoginSchema = z.object({
@@ -14,6 +15,18 @@ export const LoginSchema = z.object({
 
 export const SeenNotificationSchema = z.object({
   ids: z.array(z.number().min(1, "Vui lòng cung cấp ít nhất một thông báo")),
+});
+
+const PushTokenField = z.string().trim().min(1).max(4096);
+
+export const RegisterDeviceTokenSchema = z.object({
+  token: PushTokenField,
+  platform: z.enum(DevicePlatform).default(DevicePlatform.WEB),
+});
+
+export const LogoutSchema = z.object({
+  /** Token thông báo đẩy của thiết bị đang đăng xuất. */
+  deviceToken: PushTokenField.optional(),
 });
 
 export const RefreshTokenSchema = z.object({

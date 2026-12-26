@@ -221,6 +221,7 @@ export abstract class BaseService<T extends BaseEntity> {
       "reject",
       "submit",
       "complete",
+      "pack",
       "archive",
       "restore",
       "updateMode",

@@ -14,6 +14,7 @@ export const NotificationTitleMap: Record<
   [NotificationType.USER]: {},
   [NotificationType.ORDER]: {
     [ActionType.PENDING]: "Phiếu cần hoàn thành",
+    [ActionType.ASSIGN]: "Đơn hàng cần soạn",
   },
   [NotificationType.ORDER_LINE]: {
     [ActionType.DAILY_WARNING]: "Đến ngày chạy máy",
@@ -136,6 +137,8 @@ export const notificationContent: NotificationContent = {
     "Đề nghị thanh toán {code} mà bạn tạo/phụ trách đã bị từ chối",
   [`${NotificationType.ORDER}.${ActionType.PENDING}`]:
     "Phiếu {code} cần được hoàn thành",
+  [`${NotificationType.ORDER}.${ActionType.ASSIGN}`]:
+    "Có đơn bán {code} cần soạn hàng",
   [`${NotificationType.STORE_TRANSFER}.${ActionType.PENDING}`]:
     "Phiếu chuyển kho {code} đang chờ xuất kho",
   [`${NotificationType.STORE_TRANSFER}.${ActionType.COMPLETE}`]:

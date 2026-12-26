@@ -4,7 +4,8 @@ import { DeepPartial, EntityManager, In, IsNull, LessThan } from "typeorm";
 import { withTransaction } from "@/shared/base/TransactionManager";
 import { BaseService } from "@/shared/base/BaseService";
 import { ActionValue, RequestContext } from "@/shared/types/interfaces";
-import type { Module } from "@/shared/middleware/permission.middleware";
+import type { Module, Permission } from "@/shared/middleware/permission.middleware";
+import type { UserSnapshot } from "@/shared/base/BaseEntity";
 import { generateCode } from "@/shared/utils/code.utils";
 import {
   IncomeExpense,
@@ -16,10 +17,14 @@ import {
   OrderLine,
   OrderStatus,
   OrderType,
+  FundType,
   PartnerType,
   Product,
+  User,
 } from "@/database/models";
+import { PendingOrderStatuses } from "@/database/models/store/Order";
 import { ProductPriceHistory } from "@/database/models/store/ProductPriceHistory";
+import { StoreProductLocation } from "@/database/models/store/StoreProductLocation";
 import { StoreProduct } from "@/database/models/store/StoreProduct";
 import { OrderRepository } from "./order.repository";
 import { ORDER_TYPES } from "./order.types";
@@ -38,7 +43,7 @@ import { DebtRecalculateService } from "@/module/debt/debt.recalculate.service";
 import { FUND_TYPES } from "@/module/fund/fund.types";
 import { FundRepository } from "@/module/fund/fund.repository";
 import type { OrderHistoryQueryDto } from "./order.validator";
-import { BadRequestError } from "@/shared/types/errors";
+import { BadRequestError, ForbiddenError } from "@/shared/types/errors";
 import { NOTIFICATION_TYPES } from "@/module/notification/notification.types";
 import { NotificationService } from "@/module/notification/notification.service";
 import { ActionType, NotificationType } from "@/database/models/Notification";
@@ -72,7 +77,12 @@ const getIncomeExpenseStatus = (
 export class OrderService extends BaseService<Order> {
   protected repository: OrderRepository;
   protected uniqueFields: (keyof Order)[] = ["code"];
-  protected searchableFields = ["code", "note"];
+  protected searchableFields = [
+    "code",
+    "partnerSnapshot.name",
+    "partnerSnapshot.code",
+    "partnerSnapshot.phone",
+  ];
   protected summaryFields?: string[] | undefined = [
     "grossAmount",
     "discountAmount",
@@ -148,8 +158,39 @@ export class OrderService extends BaseService<Order> {
     actions.delete = await this.canDelete(entity, req);
     actions.cancel = await this.canCancel(entity, req);
     actions.complete = await this.canComplete(entity, req);
+    if (entity.type === OrderType.SALE) actions.pack = this.canPack(entity, req);
 
     entity._actions = actions;
+  }
+
+  /** Đơn chờ soạn: gắn vị trí kho/kệ tại cửa hàng cho từng dòng hàng. */
+  protected async attachMoreDataToEntity(entity: Order): Promise<void> {
+    if (entity.status !== OrderStatus.PENDING_PACKING || !entity.lines?.length)
+      return;
+    const productIds = entity.lines
+      .map((line) => line.productId)
+      .filter((id): id is string => Boolean(id));
+    if (!productIds.length) return;
+    const rows = await this.repository
+      .getRepository()
+      .manager.getRepository(StoreProductLocation)
+      .find({
+        select: {
+          id: true,
+          storeProduct: { id: true, productId: true },
+          location: { id: true, name: true },
+        },
+        where: {
+          storeProduct: { storeId: entity.storeId, productId: In(productIds) },
+        },
+        relations: { storeProduct: true, location: true },
+      });
+    for (const line of entity.lines) {
+      line.locationNames = rows
+        .filter((row) => row.storeProduct.productId === line.productId)
+        .map((row) => row.location?.name)
+        .filter((name): name is string => Boolean(name));
+    }
   }
 
   private async canUpdate(
@@ -177,8 +218,8 @@ export class OrderService extends BaseService<Order> {
         can: false,
         reason: "Không thể xóa phiếu của cửa hàng khác",
       };
-    if (entity.status !== OrderStatus.DRAFT)
-      return { can: false, reason: "Chỉ có thể xóa phiếu nháp" };
+    if (!PendingOrderStatuses.includes(entity.status))
+      return { can: false, reason: "Chỉ có thể xóa phiếu chưa hoàn thành" };
     return { can: true };
   }
 
@@ -209,12 +250,67 @@ export class OrderService extends BaseService<Order> {
       };
     if (entity.status === OrderStatus.COMPLETED)
       return { can: false, reason: "Phiếu đã được hoàn tất" };
+    if (entity.status === OrderStatus.PENDING_PACKING)
+      return { can: false, reason: "Đơn hàng chưa được soạn" };
 
     if (entity.status === OrderStatus.CANCELED) {
       return { can: false, reason: "Không thể hoàn tất phiếu đã hủy" };
     }
 
     return { can: true };
+  }
+
+  private canPack(entity: Order, req?: RequestContext): ActionValue {
+    const storeId = req?.storeContext?.storeId;
+    if (!storeId || entity.storeId !== storeId)
+      return { can: false, reason: "Không thể soạn đơn của cửa hàng khác" };
+    if (
+      entity.type !== OrderType.SALE ||
+      entity.status !== OrderStatus.PENDING_PACKING
+    )
+      return { can: false, reason: "Đơn hàng không ở trạng thái chờ soạn" };
+    return { can: true };
+  }
+
+  /** Quyền trên module bán hàng tại cửa hàng đang thao tác. */
+  private hasSalePermission(
+    req: RequestContext | undefined,
+    permission: Permission,
+  ): boolean {
+    if (!req || req.userContext?.isAdmin) return true;
+    return Boolean(req.permissions?.sale?.includes(permission));
+  }
+
+  /** Các tài khoản đang hoạt động có quyền soạn hàng tại cửa hàng đang thao tác. */
+  async getPackers(req?: RequestContext): Promise<UserSnapshot[]> {
+    const storeId = req?.storeContext?.storeId;
+    if (!storeId) throw new BadRequestError("Vui lòng chọn cửa hàng");
+    const ids = await this.notificationService.findUsersWithPermission(
+      storeId,
+      "sale",
+      "pack",
+    );
+    const userId = req?.userContext?.userId;
+    if (userId && !ids.includes(userId) && this.hasSalePermission(req, "pack"))
+      ids.push(userId);
+    if (!ids.length) return [];
+
+    return this.repository
+      .getRepository()
+      .manager.getRepository(User)
+      .find({
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          username: true,
+          email: true,
+          phone: true,
+          isActive: true,
+        },
+        where: { id: In(ids), isActive: true, deletedAt: IsNull() } as any,
+        order: { name: "ASC" },
+      });
   }
 
   private isPurchaseOrderType(type?: OrderType): boolean {
@@ -349,6 +445,15 @@ export class OrderService extends BaseService<Order> {
       (data.type === OrderType.SALE_RETURN &&
         Number(data.totalAmount || 0) > Number(data.returnTotalAmount || 0));
     const prepared: DeepPartial<IncomeExpense>[] = [];
+    // Khách trả tiền cho cửa hàng: được đưa thừa, phần dư xử lý theo surplusMode.
+    const isCustomerPayment =
+      isIncome && data.type !== OrderType.PURCHASE_RETURN;
+    const surplusToDebt =
+      isCustomerPayment && (data as any).surplusMode === "debt";
+    if (surplusToDebt && !data.partnerId)
+      throw new BadRequestError(
+        "Vui lòng chọn khách hàng để tính tiền thừa vào công nợ",
+      );
     const orderAmount =
       data.type === OrderType.SALE_RETURN
         ? Math.abs(Number(data.settlementAmount || 0))
@@ -373,11 +478,9 @@ export class OrderService extends BaseService<Order> {
       ? IncomeExpenseType.INCOME
       : IncomeExpenseType.EXPENSE;
 
+    const payments = [];
     for (const item of data.incomeExpenses || []) {
-      const amount = Math.min(
-        orderAmount,
-        Math.max(0, Number(item.amount || 0)),
-      );
+      const amount = Math.max(0, Number(item.amount || 0));
       if (amount <= 0) continue;
       if (!item.fundId) throw new Error("order.payment.fund_required");
 
@@ -386,6 +489,41 @@ export class OrderService extends BaseService<Order> {
         manager,
       );
       if (!fundSnapshot) throw new Error("fund.not_found");
+      payments.push({ item, fundSnapshot, amount });
+    }
+    const hasBankPayment = payments.some(
+      ({ fundSnapshot }) => fundSnapshot.type === FundType.BANK,
+    );
+    const paidAmount = payments.reduce((sum, { amount }) => sum + amount, 0);
+    // Tiền chuyển khoản đã vào quỹ nên không thể coi như trả lại ngay tại quầy.
+    // Dư dưới 1 đồng là do làm tròn, phiếu thu tự cắt về đúng tiền đơn ở dưới.
+    if (
+      isCustomerPayment &&
+      !surplusToDebt &&
+      hasBankPayment &&
+      paidAmount - orderAmount >= 1
+    )
+      throw new BadRequestError(
+        "Thanh toán có chuyển khoản không được vượt quá số tiền của đơn. Hãy ghi nợ phần dư hoặc thêm món vào đơn",
+      );
+    if (isCustomerPayment && !surplusToDebt) {
+      // Trả lại tiền thừa: phiếu thu chỉ nhận phần đủ, chuyển khoản trước,
+      // thiếu mới tính đến tiền mặt.
+      let remaining = orderAmount;
+      for (const type of [FundType.BANK, FundType.CASH]) {
+        for (const payment of payments) {
+          if (payment.fundSnapshot.type !== type) continue;
+          payment.amount = Math.min(payment.amount, remaining);
+          remaining -= payment.amount;
+        }
+      }
+    } else if (!isCustomerPayment) {
+      for (const payment of payments)
+        payment.amount = Math.min(payment.amount, orderAmount);
+    }
+
+    for (const { item, fundSnapshot, amount } of payments) {
+      if (amount <= 0) continue;
 
       const categoryId = item.categoryId || defaultCategoryId;
       const categorySnapshot = categoryId
@@ -648,6 +786,29 @@ export class OrderService extends BaseService<Order> {
       Number(data.totalAmount) - Number(data.returnTotalAmount);
   }
 
+  /** Gắn tạm người soạn được chọn khi lên đơn; người soạn thực tế sẽ ghi đè. */
+  private async preparePacker(
+    data: DeepPartial<Order>,
+    manager: EntityManager,
+    req?: RequestContext,
+  ): Promise<void> {
+    delete (data as any).notifyAllPackers;
+    data.packerSnapshot = null;
+    data.packedAt = null;
+    if (data.status !== OrderStatus.PENDING_PACKING || !data.packerId) {
+      data.packerId = null;
+      return;
+    }
+    const packer = (await this.getPackers(req)).find(
+      (user) => user.id === data.packerId,
+    );
+    if (!packer)
+      throw new BadRequestError(
+        "Người soạn hàng không có quyền soạn hàng tại cửa hàng này",
+      );
+    data.packerSnapshot = packer;
+  }
+
   async validateBeforeCreate(
     data: DeepPartial<Order>,
     manager: EntityManager,
@@ -656,9 +817,15 @@ export class OrderService extends BaseService<Order> {
     data.storeId = data.storeId || req?.storeContext?.storeId;
     if (!data.storeId) throw new Error("store.required");
     const completeImmediately = (data as any).completeImmediately === true;
+    const isSale = data.type === OrderType.SALE;
+    if (completeImmediately && isSale && !this.hasSalePermission(req, "complete"))
+      throw new ForbiddenError("Bạn không có quyền thanh toán đơn hàng");
     data.status = completeImmediately
       ? OrderStatus.COMPLETED
-      : OrderStatus.DRAFT;
+      : isSale
+        ? OrderStatus.PENDING_PACKING
+        : OrderStatus.DRAFT;
+    await this.preparePacker(data, manager, req);
     if (completeImmediately) {
       data.occurredAt = data.occurredAt || new Date();
       data.completerId = data.completerId || req?.userContext?.userId || null;
@@ -673,6 +840,7 @@ export class OrderService extends BaseService<Order> {
     await this.validateSaleReturn(data, manager);
     await this.attachInfo(data, manager);
     await this.prepareIncomeExpenses(data, manager, req);
+    delete (data as any).surplusMode;
     // Payment rows are persisted explicitly after the order has an id.
     // Avoid relying on TypeORM cascade ordering for the nested relation.
     delete (data as any).incomeExpenses;
@@ -687,6 +855,22 @@ export class OrderService extends BaseService<Order> {
     const current = await this.getById(id, req, manager);
     const canUpdate = await this.canUpdate(current, req);
     if (!canUpdate.can) throw new BadRequestError(canUpdate.reason);
+
+    // Cập nhật kèm thanh toán trong cùng một lần lưu
+    const completeImmediately = (data as any).completeImmediately === true;
+    delete (data as any).completeImmediately;
+    if (completeImmediately && current.status !== OrderStatus.COMPLETED) {
+      const module = this.getCompletionModule(current.type);
+      if (
+        req &&
+        !req.userContext?.isAdmin &&
+        !(module && req.permissions?.[module]?.includes("complete"))
+      )
+        throw new ForbiddenError("Bạn không có quyền hoàn tất phiếu này");
+      const canComplete = await this.canComplete(current, req);
+      if (!canComplete.can) throw new BadRequestError(canComplete.reason);
+      data.status = OrderStatus.COMPLETED;
+    }
 
     const targetStatus = (data.status || current.status) as OrderStatus;
     if (
@@ -724,6 +908,7 @@ export class OrderService extends BaseService<Order> {
     await this.validateSaleReturn(merged, manager, id);
     await this.attachInfo(merged, manager);
     await this.prepareIncomeExpenses(merged, manager, req);
+    delete (data as any).surplusMode;
     Object.assign(data, {
       type: current.type,
       storeId: current.storeId,
@@ -805,11 +990,17 @@ export class OrderService extends BaseService<Order> {
     }
     if (
       data.type !== OrderType.PURCHASE ||
-      data.status !== OrderStatus.COMPLETED
+      data.status === OrderStatus.CANCELED
     )
       return;
 
-    const occurredAt = data.occurredAt || data.orderAt || new Date();
+    // Phiếu nháp cũng được đánh dấu theo giá vốn hiện tại để người duyệt thấy
+    // trước; lịch sử giá vốn chỉ sinh khi phiếu hoàn thành.
+    const isCompleted = data.status === OrderStatus.COMPLETED;
+    const occurredAt = isCompleted
+      ? data.occurredAt || data.orderAt || new Date()
+      : new Date();
+    const lineRepository = this.orderLineRepository.getRepository(manager);
     const storeProductRepository = manager.getRepository(StoreProduct);
     for (const line of data.lines || []) {
       if (!line.id || !line.productId) continue;
@@ -829,7 +1020,16 @@ export class OrderService extends BaseService<Order> {
       });
       const costBefore =
         Number(historyBefore?.costPrice ?? storeProduct?.costPrice) || 0;
-      if (Math.abs(purchaseCost - costBefore) < 0.000001) continue;
+      // Giá vốn lưu 2 số lẻ nên chênh lệch dưới nửa đơn vị lẻ không phải thay đổi
+      // (VD giá thùng chia cho tỷ lệ quy đổi không hết).
+      const isCostPriceChanged = Math.abs(purchaseCost - costBefore) >= 0.005;
+      line.isCostPriceChanged = isCostPriceChanged;
+      line.costPriceBefore = isCostPriceChanged ? costBefore : null;
+      await lineRepository.update(line.id, {
+        isCostPriceChanged,
+        costPriceBefore: line.costPriceBefore,
+      });
+      if (!isCompleted || !isCostPriceChanged) continue;
 
       const productSnapshot = await this.productRepository.getSnapshot(
         line.productId,
@@ -883,7 +1083,53 @@ export class OrderService extends BaseService<Order> {
       data.code,
       manager,
     );
-    await this.notifyCompletionPending(data);
+    if (data.status === OrderStatus.PENDING_PACKING)
+      await this.notifyPackingPending(
+        data,
+        (inputData as any)?.notifyAllPackers === true,
+      );
+    else await this.notifyCompletionPending(data);
+  }
+
+  /**
+   * Báo có đơn cần soạn cho người được chọn, hoặc cho mọi người có quyền soạn
+   * khi gửi tất cả / không chọn ai. Người lên đơn chỉ nhận khi chọn chính mình
+   * hoặc không chọn ai.
+   */
+  private async notifyPackingPending(
+    data: Order,
+    notifyAll: boolean,
+  ): Promise<void> {
+    if (!data.id || !data.storeId) return;
+    const recipients =
+      data.packerId && !notifyAll
+        ? [data.packerId]
+        : (
+            await this.notificationService.findUsersWithPermission(
+              data.storeId,
+              "sale",
+              "pack",
+            )
+          ).filter(
+            (userId) =>
+              !data.packerId ||
+              data.packerId === data.creatorId ||
+              userId !== data.creatorId,
+          );
+    if (!recipients.length) return;
+
+    await this.notificationService.createNotificationByEntity(
+      {
+        id: data.id,
+        code: data.code,
+        storeId: data.storeId,
+        entityType: "Order",
+        orderType: data.type,
+      },
+      NotificationType.ORDER,
+      ActionType.ASSIGN,
+      recipients,
+    );
   }
 
   private getCompletionModule(type?: OrderType): Module | null {
@@ -901,7 +1147,10 @@ export class OrderService extends BaseService<Order> {
     }
   }
 
-  private async notifyCompletionPending(data: Order): Promise<void> {
+  private async notifyCompletionPending(
+    data: Order,
+    actorId: string | null = data.creatorId,
+  ): Promise<void> {
     if (data.status !== OrderStatus.DRAFT || !data.id || !data.storeId) return;
     const module = this.getCompletionModule(data.type);
     if (!module) return;
@@ -911,7 +1160,7 @@ export class OrderService extends BaseService<Order> {
       module,
       "complete",
     );
-    const recipients = userIds.filter((userId) => userId !== data.creatorId);
+    const recipients = userIds.filter((userId) => userId !== actorId);
     if (!recipients.length) return;
 
     const labels: Record<OrderType, string> = {
@@ -927,7 +1176,10 @@ export class OrderService extends BaseService<Order> {
         storeId: data.storeId,
         entityType: "Order",
         orderType: data.type,
-        message: `Có ${labels[data.type]} ${data.code} chưa xác nhận hoàn thành`,
+        message:
+          data.type === OrderType.SALE
+            ? `Đơn bán ${data.code} đã soạn xong, chờ thanh toán`
+            : `Có ${labels[data.type]} ${data.code} chưa xác nhận hoàn thành`,
       },
       NotificationType.ORDER,
       ActionType.PENDING,
@@ -970,7 +1222,7 @@ export class OrderService extends BaseService<Order> {
   }
 
   async validateBeforeDelete(data: Order): Promise<void> {
-    if (data.status !== OrderStatus.DRAFT) {
+    if (!PendingOrderStatuses.includes(data.status)) {
       throw new Error("order.completed_locked");
     }
   }
@@ -1039,6 +1291,27 @@ export class OrderService extends BaseService<Order> {
       return result;
     };
     return manager ? run(manager) : withTransaction(run);
+  }
+
+  /** Xác nhận soạn xong: ghi nhận người soạn thực tế, chuyển sang chờ thanh toán. */
+  async pack(id: string, req?: RequestContext): Promise<Order | null> {
+    const existing = await this.getById(id, req);
+    const canPack = this.canPack(existing, req);
+    if (!canPack.can) throw new BadRequestError(canPack.reason);
+    const packerId = req?.userContext?.userId || null;
+    const packed = await this.update(
+      id,
+      {
+        status: OrderStatus.DRAFT,
+        packerId,
+        packerSnapshot: req?.userContext?.userSnapshot || null,
+        packedAt: new Date(),
+      },
+      undefined,
+      req,
+    );
+    if (packed) await this.notifyCompletionPending(packed, packerId);
+    return packed;
   }
 
   async complete(id: string, req?: RequestContext): Promise<Order | null> {

@@ -31,7 +31,7 @@ import { getPricePermission } from "@/shared/utils/pricePermission.utils";
 export class ProductService extends BaseService<Product> {
   protected repository: ProductRepository;
   protected uniqueFields: (keyof Product)[] = ["code"];
-  protected searchableFields = ["name", "code", "note"];
+  protected searchableFields = ["name", "code", "barcode"];
   constructor(
     @inject(PRODUCT_TYPES.ProductRepository) repository: ProductRepository,
     @inject(ATTRIBUTE_TYPES.AttributeRepository)

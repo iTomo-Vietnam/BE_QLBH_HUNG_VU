@@ -22,14 +22,9 @@ export class PartnerService extends BaseService<Partner> {
   protected searchableFields = [
     "name",
     "code",
-    "email",
     "phone",
+    "email",
     "taxCode",
-    "note",
-    "address.state",
-    "address.ward",
-    "address.detail",
-    "group.name",
   ];
 
   constructor(

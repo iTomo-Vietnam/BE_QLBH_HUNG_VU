@@ -1,6 +1,7 @@
 import {
   BaseEntity,
   BaseFactorNumericColumnOptions,
+  BaseNullableNumericColumnOptions,
   BaseNumericColumnOptions,
 } from "@/shared/base/BaseEntity";
 import { Column, Entity, JoinColumn, ManyToOne } from "typeorm";
@@ -71,4 +72,14 @@ export class OrderLine extends BaseEntity {
   /** Cost snapshot used by reports after the product itself is removed. */
   @Column(BaseNumericColumnOptions)
   costPriceAtTime: number;
+
+  /** Dòng nhập có giá khác giá vốn hiện tại, làm phát sinh lịch sử giá vốn. */
+  @Column({ type: "boolean", default: false })
+  isCostPriceChanged: boolean;
+  /** Giá vốn/ĐVT cơ bản ngay trước khi nhập, chỉ có khi giá vốn thay đổi. */
+  @Column(BaseNullableNumericColumnOptions)
+  costPriceBefore: number | null;
+
+  /** Vị trí kho/kệ tại cửa hàng, gắn thêm khi đơn đang chờ soạn. */
+  locationNames?: string[];
 }

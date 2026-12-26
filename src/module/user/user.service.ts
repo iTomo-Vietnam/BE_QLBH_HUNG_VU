@@ -17,6 +17,7 @@ import { BadRequestError } from "@/shared/types/errors";
 @injectable()
 export class UserService extends BaseService<User> {
   protected repository: UserRepository;
+  protected searchableFields = ["code", "name", "username", "phone"];
   protected uniqueFields: (keyof User)[] = ["username"];
   constructor(
     @inject(USER_TYPES.Repository) repository: UserRepository,

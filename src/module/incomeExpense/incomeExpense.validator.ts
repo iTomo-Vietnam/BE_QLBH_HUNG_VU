@@ -11,6 +11,7 @@ import {
   IncomeExpenseType,
   PaymentPartyType,
 } from "@/database/models/store/IncomeExpense";
+import { FundType } from "@/database/models/Fund";
 import * as z from "zod";
 
 const IncomeExpenseFields = {
@@ -55,6 +56,7 @@ export const IncomeExpenseQuerySchema = BaseQuerySchema.extend({
   type: z.enum(IncomeExpenseType).optional(),
   status: z.enum(IncomeExpenseStatus).optional(),
   fundId: z.uuid().optional(),
+  fundType: z.enum(FundType).optional(),
   orderId: z.uuid().optional(),
   categoryId: z.uuid().optional(),
   partnerId: z.uuid().optional(),

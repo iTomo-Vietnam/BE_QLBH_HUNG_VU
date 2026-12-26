@@ -25,7 +25,7 @@ export class InternalExportService extends BaseService<InternalExport> {
   protected uniqueFields: (keyof InternalExport)[] = ["code"];
   protected uniqueScope: (keyof InternalExport)[] = ["storeId"];
   protected timeField: keyof InternalExport = "occurredAt";
-  protected searchableFields: (keyof InternalExport)[] = ["code", "reason"];
+  protected searchableFields: (keyof InternalExport)[] = ["code"];
 
   constructor(
     @inject(INTERNAL_EXPORT_TYPES.Repository)

@@ -133,6 +133,9 @@ export class OrderRepository extends BaseRepository<Order> {
       fundIds,
       statuses,
       completerIds,
+      packerIds,
+      fundType,
+      hasCostPriceChange,
     } = (options.moreQuery as OrderQueryDto) || {};
     const partnerId = (options.moreQuery as any)?.partnerId as
       | string
@@ -145,6 +148,19 @@ export class OrderRepository extends BaseRepository<Order> {
       qb.andWhere(`${alias}.completerId IN (:...completerIds)`, {
         completerIds,
       });
+    }
+
+    if (this.checkArrayFilter(packerIds)) {
+      qb.andWhere(`${alias}.packerId IN (:...packerIds)`, { packerIds });
+    }
+    // Lọc phiếu nhập có dòng làm thay đổi giá vốn
+    if (hasCostPriceChange !== undefined) {
+      const exists = `EXISTS (
+        SELECT 1 FROM order_lines cost_line
+        WHERE cost_line."orderId" = "${alias}"."id"
+          AND cost_line."deletedAt" IS NULL
+          AND cost_line."isCostPriceChanged" = true)`;
+      qb.andWhere(hasCostPriceChange ? exists : `NOT ${exists}`);
     }
 
     if (partnerId) {
@@ -195,6 +211,19 @@ export class OrderRepository extends BaseRepository<Order> {
 
         return `EXISTS ${subQuery}`;
       }).setParameter("productIds", productIdsToFilter);
+    }
+
+    // Lọc theo loại quỹ (tiền mặt / ngân hàng) của phiếu thu chi gắn với đơn
+    if (fundType) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM income_expenses fund_ie
+          JOIN funds fund_type ON fund_type.id = fund_ie."fundId"
+          WHERE fund_ie."orderId" = "${alias}"."id"
+            AND fund_ie."deletedAt" IS NULL
+            AND fund_type.type = :fundType)`,
+        { fundType },
+      );
     }
 
     // fund filter

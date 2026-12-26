@@ -11,7 +11,9 @@ import { StoreRepository } from "@/module/store/store.repository";
 import { STORE_TYPES } from "@/module/store/store.types";
 import { RequestContext } from "@/shared/types/interfaces";
 import { BadRequestError } from "@/shared/types/errors";
+import { ProductExcelImages, splitImageLinks } from "./product.excel.images";
 import {
+  EXCEL_TYPES,
   ImportDuplicateHandling,
   ImportErrorHandling,
   ImportOptions,
@@ -19,6 +21,7 @@ import {
   ImportResult,
 } from "../excel.types";
 import {
+  PRODUCT_IMAGE_LINKS_HEADER,
   PRODUCT_SHEET_NAMES,
   PRODUCT_GROUP_PATH_SEPARATOR,
   RawBusinessStoreRow,
@@ -35,6 +38,8 @@ export class ProductExcelProcessor {
     private attributeRepository: AttributeRepository,
     @inject(STORE_TYPES.StoreRepository)
     private storeRepository: StoreRepository,
+    @inject(EXCEL_TYPES.ProductExcelImages)
+    private productImages: ProductExcelImages,
   ) {}
 
   async processImport(
@@ -202,9 +207,21 @@ export class ProductExcelProcessor {
           }
         }
 
-        const saved = existing
-          ? await this.productService.update(existing.id, data, undefined, req)
-          : await this.productService.create(data, undefined, req);
+        const images = await this.productImages.prepare(
+          row.imageLinks,
+          existing?.id,
+          options.hostUrl,
+        );
+        let saved: Product | null;
+        try {
+          saved = existing
+            ? await this.productService.update(existing.id, data, undefined, req)
+            : await this.productService.create(data, undefined, req);
+          if (saved) await this.productImages.apply(saved.id, images);
+        } catch (error) {
+          await this.productImages.discard(images);
+          throw error;
+        }
         result.successRows++;
         result.data.push(saved);
         this.report(result, onProgress);
@@ -224,6 +241,12 @@ export class ProductExcelProcessor {
 
   private parseProducts(sheet: ExcelJS.Worksheet): RawProductRow[] {
     const rows: RawProductRow[] = [];
+    // File mẫu cũ chưa có cột này nên tìm theo tiêu đề, không theo vị trí.
+    let imageLinksColumn = 0;
+    sheet.getRow(1).eachCell((cell, column) => {
+      if (this.text(cell.value) === PRODUCT_IMAGE_LINKS_HEADER)
+        imageLinksColumn = column;
+    });
     sheet.eachRow((row, rowNumber) => {
       if (rowNumber === 1) return;
       const code = this.text(row.getCell(1).value);
@@ -240,6 +263,9 @@ export class ProductExcelProcessor {
         weightUnit: this.text(row.getCell(9).value) || undefined,
         description: this.text(row.getCell(10).value) || undefined,
         note: this.text(row.getCell(11).value) || undefined,
+        imageLinks: imageLinksColumn
+          ? splitImageLinks(this.linkText(row.getCell(imageLinksColumn).value))
+          : [],
       });
     });
     return rows;
@@ -353,6 +379,18 @@ export class ProductExcelProcessor {
       return String((value as any).text).trim();
     }
     return String(value ?? "").trim();
+  }
+
+  /** Excel tự chuyển link thành hyperlink hoặc rich text, lấy lại nội dung gốc. */
+  private linkText(value: unknown): string {
+    if (value && typeof value === "object") {
+      const cell = value as any;
+      if (Array.isArray(cell.richText))
+        return cell.richText.map((part: any) => part.text).join("");
+      if (cell.hyperlink && !/^https?:/i.test(String(cell.text ?? "").trim()))
+        return String(cell.hyperlink);
+    }
+    return this.text(value);
   }
 
   private number(value: unknown): number | undefined {

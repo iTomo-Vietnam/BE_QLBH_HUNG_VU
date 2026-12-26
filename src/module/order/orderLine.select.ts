@@ -20,6 +20,8 @@ export const OrderLineSelectList: FindOptionsSelect<OrderLine> = {
   discountAmount: true,
   totalCost: true,
   costPriceAtTime: true,
+  isCostPriceChanged: true,
+  costPriceBefore: true,
   product: { id: true, code: true, name: true, baseUnitId: true },
   unit: { id: true, name: true, type: true },
 };

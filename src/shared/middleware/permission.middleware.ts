@@ -57,6 +57,7 @@ export const PERMISSIONS = [
   "delete",
   "approve",
   "complete",
+  "pack", // Soạn hàng
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 export type PermissionStructure = { [key in Module]?: Permission[] };
@@ -80,6 +81,8 @@ export const CompleteModules: Module[] = [
   "storeTransfer",
   "incomeExpense",
 ];
+/** Module có bước soạn hàng trước khi thanh toán. */
+export const PackModules: Module[] = ["sale"];
 export const readPermissionFallbackMap: Partial<Record<Module, Module[]>> = {
   product: [
     "sale",
@@ -184,6 +187,7 @@ export function createPermissions(
       : ["create", "read", "update", "delete"];
     if (ApprovalModules.includes(module)) permissions[module]!.push("approve");
     if (CompleteModules.includes(module)) permissions[module]!.push("complete");
+    if (PackModules.includes(module)) permissions[module]!.push("pack");
   }
   return permissions;
 }

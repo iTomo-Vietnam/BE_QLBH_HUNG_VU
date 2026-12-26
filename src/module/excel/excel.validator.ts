@@ -5,6 +5,8 @@ import {
   ImportErrorHandling,
 } from "./excel.types";
 
+const HostUrlSchema = z.url({ protocol: /^https?$/ }).optional();
+
 const ColumnSchema = z.object({
   field: z.string().min(1),
   header: z.string().min(1),
@@ -24,6 +26,7 @@ export const ExportOptionsSchema = z.object({
   sheetColumns: z.record(z.string(), z.array(ColumnSchema)).optional().default({}),
   filters: z.record(z.string(), z.unknown()).optional().default({}),
   filename: z.string().trim().max(150).optional(),
+  hostUrl: HostUrlSchema,
 });
 
 export const ImportOptionsSchema = z.object({
@@ -32,6 +35,7 @@ export const ImportOptionsSchema = z.object({
   errorHandling: z.enum(ImportErrorHandling),
   duplicateHandling: z.enum(ImportDuplicateHandling),
   uniqueFields: z.array(z.string()).optional(),
+  hostUrl: HostUrlSchema,
 });
 
 export const GetTemplateParamsSchema = z.object({

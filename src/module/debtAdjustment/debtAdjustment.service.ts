@@ -16,7 +16,7 @@ export class DebtAdjustmentService extends BaseService<DebtAdjustment> {
   protected repository: DebtAdjustmentRepository;
   protected uniqueFields: (keyof DebtAdjustment)[] = ["code"];
   protected timeField: keyof DebtAdjustment = "occurredAt";
-  protected searchableFields: (keyof DebtAdjustment)[] = ["code", "reason"];
+  protected searchableFields: (keyof DebtAdjustment)[] = ["code"];
   constructor(
     @inject(DEBT_ADJUSTMENT_TYPES.Repository)
     repository: DebtAdjustmentRepository,

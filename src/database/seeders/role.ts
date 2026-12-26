@@ -49,6 +49,7 @@ export const roleSeeders: DeepPartial<Role>[] = [
     permissions: permissionsFor({
       dashboard: readOnly,
       inventoryReport: readOnly,
+      sale: ["read", "pack"],
       purchase: warehousePermissions,
       purchaseReturn: warehousePermissions,
       storeTransfer: warehousePermissions,
